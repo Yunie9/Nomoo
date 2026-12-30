@@ -401,7 +401,9 @@ class SidebarCell: NSTableCellView {
             if pointerInside { setHovered(true) }
             return
         }
-        fade.set(false, views: actions + [moreButton].compactMap { $0 }, animated: false)
+        var buttons = actions
+        if let moreButton { buttons.append(moreButton) }
+        fade.set(false, views: buttons, animated: false)
         if let shortcutHint, shortcutHint.stringValue == value {
             shortcutHint.isHidden = false
             return

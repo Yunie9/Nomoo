@@ -1,0 +1,42 @@
+# Release notes
+
+English · [简体中文](README.zh-CN.md) · [Changelog](../../CHANGELOG.md) · [Signing and distribution](../RELEASING.md)
+
+Each directory is named after a Git tag, including the leading `v`. GitHub displays the contents of `en.md` verbatim. Its first line takes readers to the Simplified Chinese edition.
+
+| Version | English | 简体中文 |
+| --- | --- | --- |
+| v0.1.0-alpha.1 | [First source preview](v0.1.0-alpha.1/en.md) | [首个源码预览版](v0.1.0-alpha.1/zh-CN.md) |
+
+## Prepare a release
+
+1. Start on `main` at the same commit as `origin/main`, with an empty staging area. Configure Git push access and a signing key for `git tag -s`. Confirm branch rules allow the atomic push.
+2. Create `docs/releases/<tag>/en.md` and `zh-CN.md`. Update both indexes here and both changelogs. Leave these edits unstaged. Commit any other changes separately.
+3. Explain what users can do, how to install or build this exact version, and any limitations or upgrade steps. Keep both editions consistent. Use absolute GitHub links pinned to the tag in English.
+4. Start the English file with the following line, substituting the new tag in both places. Link back with `[English](en.md)` in Chinese.
+
+```md
+[简体中文](https://github.com/Yunie9/Nomoo/blob/v0.1.0-alpha.1/docs/releases/v0.1.0-alpha.1/zh-CN.md)
+```
+
+## Run from the repository root
+
+```sh
+./scripts/release.sh 0.1.0-alpha.1 --dry-run
+./scripts/release.sh 0.1.0-alpha.1
+```
+
+The dry run contacts origin and checks the notes, working tree, tag availability and static project checks. It never signs, commits or pushes. The second command updates the app version, increments the build number, commits only release files, signs the tag and pushes main and the tag atomically.
+
+| New tag | After validation, tests and Apple Silicon build |
+| --- | --- |
+| `vX.Y.Z-alpha.N`, `-beta.N`, `-rc.N` | Automatically publish a prerelease |
+| `vX.Y.Z` | Review the draft and click **Publish release** manually |
+
+Source archives are the default. Set the repository variable `NOMOO_RELEASE_BINARY=true` only after configuring [signing](../RELEASING.md). A signing failure blocks publication. Keep signing credentials in the protected release environment. To change the hosted Apple Silicon runner, set `NOMOO_MACOS_RUNNER` (default `macos-15`, alternative `macos-26`).
+
+## Recovery
+
+- If signing or pushing fails, inspect `git status`, `git log -1` and `git tag -n`. Reuse the local release commit. Sign it if necessary, then retry `git push --atomic origin HEAD:refs/heads/main refs/tags/<tag>` after verifying the refs. If main requires a PR, merge the release files through review and sign the resulting main commit before pushing a fresh tag.
+- If a runner is unavailable, retry the failed **Release** jobs in Actions. After changing runner settings, rerun all jobs. Never move a public tag. Fix tagged content in a new version.
+- The workflow skips an existing release or draft. Inspect partial drafts and verify all expected assets manually before publication. Check the Chinese link and the source revision on the published page.

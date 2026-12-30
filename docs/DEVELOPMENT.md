@@ -83,6 +83,6 @@ Keep private notes and measurements in `docs/local/`. Run `sh scripts/ci.sh --st
 
 ## Continuous integration
 
-[CI](../.github/workflows/ci.yml) runs the same checks for pull requests, pushes to `main`, version tags and manual runs. It then builds the macOS app and checks the packaged CLI. The GhosttyKit cache key includes the runner architecture, Xcode, SDK and pinned build scripts. A cache miss requires network access to the upstream sources, Zig and Apple toolchain components. Development archives are retained for seven days on non-PR runs. They use ad hoc signatures.
+[CI](../.github/workflows/ci.yml) runs the same checks for pull requests, pushes to `main` and manual runs. The [release workflow](releases/README.md) reuses CI on new version tags. It then builds the macOS app and checks the packaged CLI. The GhosttyKit cache key includes the runner architecture, Xcode, SDK and pinned build scripts. A cache miss requires network access to the upstream sources, Zig and Apple toolchain components. Development archives are retained for seven days on non-PR runs. They use ad hoc signatures.
 
 Use the [test guide](../Tests/README.md) to select focused UI checks for your change. Report any missing coverage, especially real input methods, VoiceOver, foreground activation and multi-display behavior. See [Contributing](../CONTRIBUTING.md) for review expectations.

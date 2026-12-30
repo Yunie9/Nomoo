@@ -83,6 +83,6 @@ cli=.build/releases/Nomoo-latest-dev/Nomoo.app/Contents/Helpers/nomoo
 
 ## 持续集成
 
-[CI](../../.github/workflows/ci.yml) 会在拉取请求、推送至 `main`、推送版本标签及手动运行时执行同样的检查，然后构建 macOS 应用并验证包内 CLI。GhosttyKit 缓存键包含运行器架构、Xcode、SDK 和锁定版本的构建脚本。未命中缓存时，需要联网获取上游源码、Zig 和 Apple 工具链组件。非拉取请求触发的构建会保留开发归档七天。归档使用本机临时签名。
+[CI](../../.github/workflows/ci.yml) 会在拉取请求、推送至 `main` 及手动运行时执行同样的检查。[发布工作流](../releases/README.zh-CN.md)在新版本标签上复用 CI，然后构建 macOS 应用并验证包内 CLI。GhosttyKit 缓存键包含运行器架构、Xcode、SDK 和锁定版本的构建脚本。未命中缓存时，需要联网获取上游源码、Zig 和 Apple 工具链组件。非拉取请求触发的构建会保留开发归档七天。归档使用本机临时签名。
 
 请根据[测试指南](TESTING.md)选择与改动相关的界面检查。说明未覆盖的项目，特别是真实输入法、VoiceOver、前台激活和多显示器行为。审查要求见[贡献指南](CONTRIBUTING.md)。

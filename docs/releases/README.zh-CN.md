@@ -1,0 +1,42 @@
+# 版本说明
+
+[English](README.md) · 简体中文 · [更新记录](../zh-CN/CHANGELOG.md) · [签名与分发](../zh-CN/RELEASING.md)
+
+每个版本独占一个目录，目录名与 Git 标签完全一致，保留开头的 `v`。GitHub 发布页直接展示 `en.md` 正文，首行链接到简体中文版。
+
+| 版本 | 简体中文 | English |
+| --- | --- | --- |
+| v0.1.0-alpha.1 | [首个源码预览版](v0.1.0-alpha.1/zh-CN.md) | [First source preview](v0.1.0-alpha.1/en.md) |
+
+## 准备版本
+
+1. 确认当前分支是 `main`，与 `origin/main` 指向同一提交，暂存区为空。配置 Git 推送权限和 `git tag -s` 所需的签名密钥，确认分支规则允许原子推送。
+2. 创建 `docs/releases/<tag>/en.md` 和 `zh-CN.md`。同步更新本目录的两份索引和中英文更新记录，保留这些修改，不要暂存。其他修改需提前单独提交。
+3. 说明用户能做什么、如何安装或构建该版本，以及已知限制和升级注意事项。两种语言的信息应一致。英文稿使用指向该标签的 GitHub 绝对链接。
+4. 英文稿以下面这行开头，两处版本号都要替换。中文稿用 `[English](en.md)` 链接回英文稿。
+
+```md
+[简体中文](https://github.com/Yunie9/Nomoo/blob/v0.1.0-alpha.1/docs/releases/v0.1.0-alpha.1/zh-CN.md)
+```
+
+## 在仓库根目录执行
+
+```sh
+./scripts/release.sh 0.1.0-alpha.1 --dry-run
+./scripts/release.sh 0.1.0-alpha.1
+```
+
+第一条命令会访问 origin，检查双语说明、工作区、标签可用性并执行项目静态检查。预演不会签名、提交或推送。第二条命令更新应用版本号、递增构建号、仅提交发布相关文件、签署标签，最后将 main 和标签一起原子推送。
+
+| 新标签 | 校验、测试和 Apple Silicon 构建通过后的行为 |
+| --- | --- |
+| `vX.Y.Z-alpha.N`、`-beta.N`、`-rc.N` | 自动公开预发布版 |
+| `vX.Y.Z` | 创建草稿，人工审核后点击 **Publish release** |
+
+默认只发布源码。完成[签名配置](../zh-CN/RELEASING.md)后，才将仓库变量设为 `NOMOO_RELEASE_BINARY=true`。签名失败会阻止发布。签名凭据只存放在受保护的发布环境。通过仓库变量 `NOMOO_MACOS_RUNNER` 切换托管的 Apple Silicon 运行器，默认 `macos-15`，备选 `macos-26`。
+
+## 失败恢复
+
+- 签名或推送失败时，检查 `git status`、`git log -1` 和 `git tag -n`。复用本地发布提交，必要时补签标签，核对引用后重试 `git push --atomic origin HEAD:refs/heads/main refs/tags/<tag>`。若 main 强制要求 PR，走审核合并流程，再为合并后的 main 提交签署并推送新标签。
+- 运行器不可用时，在 Actions 中重跑 **Release** 的失败任务。修改运行器设置后重新跑全部任务。不要移动公开标签，已打标签的内容有误时另发新版本。
+- 工作流会跳过已有发布和草稿。若草稿上传中断，人工检查并核对全部附件后再公开。发布后核对中文链接及源码提交。

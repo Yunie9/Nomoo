@@ -13,7 +13,7 @@ if ! printf '%s\n' "$tag" | grep -Exq 'v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\
     exit 1
 fi
 commit=$(git rev-parse --verify "refs/tags/$tag^{commit}")
-git merge-base --is-ancestor "$commit" HEAD || { echo 'Tag is outside the selected main history.' >&2; exit 1; }
-version=$(git show "$commit:Sources/Info.plist" | plutil -extract CFBundleShortVersionString raw -)
+git merge-base --is-ancestor "$commit" "${NOMOO_MAIN_REF:-HEAD}" || { echo 'Tag is outside the selected main history.' >&2; exit 1; }
+version=$(git show "$commit:Sources/Info.plist" | python3 -I -c 'import plistlib, sys; print(plistlib.loads(sys.stdin.buffer.read())["CFBundleShortVersionString"])')
 test "${tag%%-*}" = "v$version" || { echo 'Tag and application version differ.' >&2; exit 1; }
 printf '%s\n' "$commit"

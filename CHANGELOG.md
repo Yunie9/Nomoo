@@ -4,6 +4,8 @@ English · [简体中文](docs/zh-CN/CHANGELOG.md) · [Documentation](docs/READM
 
 ## 0.1.0-alpha.1 · 2026-12-30
 
+[Release notes](docs/releases/v0.1.0-alpha.1/en.md)
+
 First source release. [Build Nomoo Dev from source](README.md#build-and-run). This preview does not include a notarized app.
 
 The developer preview targets Apple Silicon Macs running macOS 14 or later.

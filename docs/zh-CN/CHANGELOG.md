@@ -4,6 +4,8 @@
 
 ## 0.1.0-alpha.1 · 2026-12-30
 
+[版本说明](../releases/v0.1.0-alpha.1/zh-CN.md)
+
 首次发布源码。请[从源码构建 Nomoo Dev](README.md#构建与启动)。本次预览版不含经过 Apple 公证的安装包。
 
 当前开发者预览版面向运行 macOS 14 或更高版本的 Apple Silicon Mac。

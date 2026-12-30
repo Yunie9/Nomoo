@@ -6,11 +6,14 @@ mkdir -p .build
 repo=$(mktemp -d "$PWD/.build/test-release.XXXXXX")
 trap 'rm -rf "$repo"' EXIT
 mkdir -p "$repo/scripts" "$repo/Sources"
-cp scripts/ci-tag.sh scripts/ci-assets.sh "$repo/scripts/"
+cp scripts/release.py scripts/release.sh scripts/ci-tag.sh scripts/ci-assets.sh "$repo/scripts/"
 cp Sources/Info.plist "$repo/Sources/"
 (
     cd "$repo"
     unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
+    # A caller's command-line push URL must never redirect the disposable remote.
+    unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+    export GIT_ALLOW_PROTOCOL=file
     export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
     git init -q -b main
     git config user.name Fixture
@@ -110,5 +113,37 @@ v$version-rc.3"
         write_archive
         reject_assets 'conflicting channels'
     done
+    # Sign and push only to a disposable local remote. The dry run must leave HEAD intact.
+    (
+        printf "%s\n" /.build/ /runner/ /outputs >> .git/info/exclude
+        git init -q --bare .git/remote
+        git remote add origin "$repo/.git/remote"
+        git push -q origin main
+        ssh-keygen -q -t ed25519 -N '' -f .git/test-key
+        git config gpg.format ssh
+        git config user.signingkey "$repo/.git/test-key"
+        mkdir -p docs/zh-CN docs/releases
+        touch CHANGELOG.md docs/zh-CN/CHANGELOG.md docs/releases/README.md docs/releases/README.zh-CN.md
+        echo 'test "$1" = --static' > scripts/ci.sh
+        git add CHANGELOG.md docs scripts/ci.sh
+        git commit -qm setup
+        git push -q origin main
+        before=$(git rev-parse HEAD)
+        build=$(plutil -extract CFBundleVersion raw Sources/Info.plist)
+        tag=v98.1.0-beta.2
+        mkdir -p "docs/releases/$tag"
+        echo "[Chinese](https://github.com/Yunie9/Nomoo/blob/$tag/docs/releases/$tag/zh-CN.md)" >"docs/releases/$tag/en.md"
+        if sh scripts/release.sh "$tag" --dry-run 2>/dev/null; then exit 1; fi
+        echo test > "docs/releases/$tag/zh-CN.md"
+        sh scripts/release.sh "$tag" --dry-run
+        test "$(git rev-parse HEAD)" = "$before"
+        git diff --exit-code
+        sh scripts/release.sh "${tag#v}"
+        test "$(plutil -extract CFBundleVersion raw Sources/Info.plist)" = "$((build + 1))"
+        test "$(git --git-dir=.git/remote rev-parse refs/heads/main)" = "$(sh scripts/ci-tag.sh "$tag")"
+        test "$(git --git-dir=.git/remote rev-parse "refs/tags/$tag")" = "$(git rev-parse "$tag")"
+        git cat-file tag "$tag" | grep -q 'BEGIN SSH SIGNATURE'
+        if sh scripts/release.sh "$tag" 2>/dev/null; then exit 1; fi
+    )
 )
 echo 'PASS release tags, version matching, main ancestry and CI package collection'

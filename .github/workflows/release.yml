@@ -1,6 +1,12 @@
 name: Release
 
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Recover a source prerelease using successful main CI for this exact tag
+        required: true
+        type: string
   push:
     tags: ['v*']
 
@@ -8,21 +14,27 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-refs/tags/${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 env:
-  TAG: ${{ github.ref_name }}
+  TAG: ${{ inputs.tag || github.ref_name }}
   GH_REPO: ${{ github.repository }}
 
 jobs:
   verify:
-    if: github.event.created && !github.event.deleted
+    if: >-
+      (github.event_name == 'push' && github.event.created && !github.event.deleted) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.tag != '')
+    permissions:
+      contents: read
+      actions: read
     name: Validate the release tag
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       commit: ${{ steps.ref.outputs.commit }}
+      reused: ${{ steps.reuse.outputs.verified }}
       tag_object: ${{ steps.ref.outputs.tag_object }}
       binary: ${{ steps.ref.outputs.binary }}
     steps:
@@ -37,7 +49,12 @@ jobs:
         run: |
           set -euo pipefail
           commit=$(sh scripts/ci-tag.sh "$TAG")
-          test "$commit" = "$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$TAG" == *-* && "${BINARY:-false}" == false ]]
+            git switch --detach "$commit"
+          else
+            test "$commit" = "$GITHUB_SHA"
+          fi
           test "$commit" = "$(git rev-parse HEAD)"
           tag_object=$(git rev-parse --verify "refs/tags/$TAG")
           python3 -I scripts/release.py "$TAG" --check-notes
@@ -45,9 +62,37 @@ jobs:
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "tag_object=$tag_object" >> "$GITHUB_OUTPUT"
           echo "binary=${BINARY:-false}" >> "$GITHUB_OUTPUT"
+      - name: Require successful main CI for the tagged commit
+        if: github.event_name == 'workflow_dispatch'
+        id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.ref.outputs.commit }}
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO/actions"
+          run=$(gh api "$api/workflows/ci.yml/runs?branch=main&event=push&head_sha=$SHA&per_page=1" |
+            jq -er --arg sha "$SHA" --arg repo "$GH_REPO" '
+              .workflow_runs[0] | select(
+                .path == ".github/workflows/ci.yml" and .event == "push" and
+                .head_branch == "main" and .head_sha == $sha and
+                .head_repository.full_name == $repo and .repository.full_name == $repo and
+                .status == "completed" and .conclusion == "success"
+              ) | "\(.id)/attempts/\(.run_attempt)"')
+          gh api "$api/runs/$run/jobs" |
+            jq -e --arg sha "$SHA" '
+              def passed($job; $steps):
+                any(.jobs[]; .name == $job and .head_sha == $sha and .conclusion == "success" and
+                  ($steps - [.steps[] | select(.conclusion == "success") | .name] == []));
+              passed("Source and CLI"; ["Run sh scripts/ci.sh", "Verify offline editors and licenses"]) and
+              passed("Apple Silicon build"; ["Build and verify the application and CLI",
+                "Exercise package verification on disposable copies"])'
+          echo "Reused $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run for $SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "verified=true" >> "$GITHUB_OUTPUT"
 
   ci:
     needs: verify
+    if: github.event_name == 'push'
     uses: ./.github/workflows/ci.yml
 
   sign:
@@ -101,7 +146,8 @@ jobs:
     name: Publish preview or prepare stable draft
     needs: [verify, ci, sign]
     if: >-
-      !cancelled() && needs.verify.result == 'success' && needs.ci.result == 'success' &&
+      !cancelled() && needs.verify.result == 'success' &&
+      (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && needs.verify.outputs.reused == 'true')) &&
       ((needs.verify.outputs.binary == 'false' && needs.sign.result == 'skipped') ||
        (needs.verify.outputs.binary == 'true' && needs.sign.result == 'success'))
     runs-on: ubuntu-latest

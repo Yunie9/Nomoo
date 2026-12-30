@@ -60,7 +60,7 @@ def check_app(app, expected_channel=None):
         require(manifest[f"nomoo.{key}"] == value, key)
     for binary in (contents / "MacOS/Nomoo", contents / "Helpers/nomoo"):
         require(os.access(binary, os.X_OK), f"missing executable {binary.name}")
-        subprocess.run(["lipo", "-verify_arch", arch, binary], check=True)
+        subprocess.run(["lipo", binary, "-verify_arch", arch], check=True)
 
     icon = resources / "Nomoo.icns"
     with icon.open("rb") as stream:

@@ -37,7 +37,7 @@ git -C origin tag "v$ghostty_version"
 printf '#!/bin/sh\necho arm64\n' > bin/uname
 printf '#!/bin/sh\necho Xcode\n' > bin/xcodebuild
 printf '#!/bin/sh\necho "${SDK_FIXTURE:-sdk}"\n' > bin/xcrun
-printf '#!/bin/sh\ntest "$2" = arm64 && test -s "$3"\n' > bin/lipo
+printf '#!/bin/sh\ntest -s "$1" && test "$2" = -verify_arch && test "$3" = arm64\n' > bin/lipo
 cat > bin/zig <<'ZIG'
 #!/bin/sh
 set -eu

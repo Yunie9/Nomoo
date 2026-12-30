@@ -43,7 +43,8 @@ slice=${archive%/*}
 for file in "$archive" "$slice/Headers/ghostty.h" "$slice/Headers/module.modulemap"; do
     [ -f "$file" ] && [ -s "$file" ] || fail "Missing or empty $file."
 done
-lipo -verify_arch "$arch" "$archive" >&2 || fail "Archive does not support $arch."
+# Apple's cctools lipo consumes every argument after -verify_arch as an architecture.
+lipo "$archive" -verify_arch "$arch" >&2 || fail "Archive does not support $arch."
 
 if [ "$mode" != local ]; then
     [ "$archive" = "$kit/macos-$arch/libghostty-internal.a" ] ||

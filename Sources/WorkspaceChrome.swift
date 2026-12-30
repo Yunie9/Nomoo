@@ -534,22 +534,26 @@ final class WorkspaceContentView: NSView {
 
     private var controlGroups: [NSView] = []
 
-    private func installControls(_ controls: ArraySlice<NSButton>) {
-        let host = NSView()
-        let background: NSView
+    private func controlBackground(for host: NSView) -> NSView {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.cornerRadius = 14
             glass.contentView = host
-            background = glass
-        } else {
-            let blur = frostedView(.popover)
-            blur.wantsLayer = true
-            blur.layer?.cornerRadius = 14
-            blur.layer?.masksToBounds = true
-            blur.addSubview(host)
-            background = blur
+            return glass
         }
+        #endif
+        let blur = frostedView(.popover)
+        blur.wantsLayer = true
+        blur.layer?.cornerRadius = 14
+        blur.layer?.masksToBounds = true
+        blur.addSubview(host)
+        return blur
+    }
+
+    private func installControls(_ controls: ArraySlice<NSButton>) {
+        let host = NSView()
+        let background = controlBackground(for: host)
         host.autoresizingMask = [.width, .height]
         for (index, button) in controls.enumerated() {
             host.addSubview(button)

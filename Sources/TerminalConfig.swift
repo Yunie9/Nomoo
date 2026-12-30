@@ -22,10 +22,10 @@ struct TerminalConfig {
     init(directory: URL) throws {
         storage = ConfigurationFile(directory.appendingPathComponent("ghostty.conf"))
         let data = try storage.read()
-        // Foundation strips the UTF-8 BOM. Keep it out of the parser but
-        // preserve it when comparing or writing the user's file.
+        // Foundation's BOM handling varies across OS versions. Strip exactly
+        // one signature and preserve every remaining byte for conflict checks.
         hasBOM = data.starts(with: [0xef, 0xbb, 0xbf])
-        guard let decoded = String(data: data, encoding: .utf8) else {
+        guard let decoded = String(validating: data.dropFirst(hasBOM ? 3 : 0), as: UTF8.self) else {
             throw CocoaError(.fileReadInapplicableStringEncoding)
         }
         text = decoded

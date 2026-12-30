@@ -151,6 +151,7 @@ struct ConfigurationFileSmoke {
 
         try Data(("\u{feff}" + input).utf8).write(to: ghost)
         try config.reload()
+        precondition(config.text.utf8.elementsEqual(input.utf8), "Unexpected BOM in decoded configuration")
         try config.checkUnchanged()
         try config.edited(from: config.applying(to: defaults), to: defaults).save(replacing: config)
         try expect(ghost, Data(("\u{feff}" + edited.text).utf8))

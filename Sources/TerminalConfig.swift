@@ -25,7 +25,9 @@ struct TerminalConfig {
         // Foundation's BOM handling varies across OS versions. Strip exactly
         // one signature and preserve every remaining byte for conflict checks.
         hasBOM = data.starts(with: [0xef, 0xbb, 0xbf])
-        guard let decoded = String(validating: data.dropFirst(hasBOM ? 3 : 0), as: UTF8.self) else {
+        let payload = data.dropFirst(hasBOM ? 3 : 0)
+        let decoded = String(decoding: payload, as: UTF8.self)
+        guard decoded.utf8.elementsEqual(payload) else {
             throw CocoaError(.fileReadInapplicableStringEncoding)
         }
         text = decoded

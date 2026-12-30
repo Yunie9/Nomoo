@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "title": "Nightfall",
+  "focus": 1,
+  "split": "horizontal",
+  "ratio": 0.56,
+  "children": [
+    {
+      "split": "vertical",
+      "ratio": 0.6,
+      "children": [
+        {
+          "tabs": [
+            {"type": "file", "path": "report.py"},
+            {"type": "file", "path": "observations.json"}
+          ]
+        },
+        {"tabs": [{"type": "terminal", "cwd": "."}]}
+      ]
+    },
+    {
+      "tabs": [
+        {"type": "file", "path": "README.md"},
+        {"type": "file", "path": "../docs/zh-CN/demo/README.md", "title": "夜航手记"}
+      ]
+    }
+  ]
+}

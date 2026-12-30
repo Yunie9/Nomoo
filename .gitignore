@@ -1,0 +1,38 @@
+# Local build products and per-user state
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcresult/
+.DS_Store
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local handoff, project planning and review notes
+/.local/
+/Nomoo-Codex.zip
+/CODEX.md
+/docs/CHARTER.md
+/docs/local/
+
+# Historical experiments, comparison results and machine-specific logs
+/archive/
+/benchmarks/format/
+/benchmarks/monaco/
+
+# Local signing and distribution credentials
+.env
+.env.*
+!.env.example
+*.p8
+*.p12
+*.pfx
+*.mobileprovision
+*.provisionprofile
+*.keychain
+*.keychain-db
+*.pem
+*.key

@@ -1,0 +1,13 @@
+Observation log  /  Night 07                              Sample data
+
+20:15   A thin line crossed the first frame. I zoomed in and saw the lights of a passing plane.
+21:40   The Pleiades look bluer than last night. I shortened each exposure to 30 seconds.
+23:10   I saved the last set for Orion. The lights in the valley went out one by one.
+
+Before handing over
+□ Check the frame counts against observations.json
+□ Check the last set in night.html
+□ Write down a plan for tomorrow night here
+
+See report.py:8 for the calculation and README.md for the full handoff.
+简体中文 · ../docs/zh-CN/demo/观测手记.txt

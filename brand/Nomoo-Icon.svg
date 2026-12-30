@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Nomoo · Obsidian Glass</title>
+  <defs>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#565658"/>
+      <stop offset=".5" stop-color="#343437"/>
+      <stop offset="1" stop-color="#424245"/>
+    </linearGradient>
+  </defs>
+  <rect x="86" y="86" width="852" height="852" rx="145" fill="#1d1d20" stroke="url(#rim)" stroke-width="2"/>
+  <g transform="translate(280 316)">
+    <path fill="#cccacd" d="M0 196 116 0 232 196 348 0 464 196 348 392H116Z"/>
+    <path fill="#eaeaec" d="M0 196 116 0 232 196ZM232 196H464L348 392Z"/>
+    <path fill="#ababaf" d="M116 392 232 196 348 392Z"/>
+  </g>
+</svg>

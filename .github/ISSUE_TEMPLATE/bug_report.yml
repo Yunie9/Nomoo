@@ -1,0 +1,48 @@
+name: Bug report · 问题反馈
+description: Report unexpected behavior in the app, CLI or build. 反馈应用、CLI 或构建中的异常。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English and Chinese are welcome. 欢迎使用中文或英文。
+
+        For suspected vulnerabilities, follow [SECURITY.md](https://github.com/Yunie9/Nomoo/blob/main/SECURITY.md). Use sample data. Remove credentials, private paths and agent transcripts from text and images.
+
+        疑似漏洞请按[安全政策](https://github.com/Yunie9/Nomoo/blob/main/docs/zh-CN/SECURITY.md)私下报告。请使用示例数据，移除文字和图片中的凭据、私人路径及 Agent 会话记录。
+  - type: textarea
+    id: environment
+    attributes:
+      label: Build and environment · 版本与环境
+      description: |
+        Paste Help → Copy Diagnostics, or give the Nomoo version or commit, macOS version and CPU architecture.
+
+        粘贴「帮助 → 复制诊断信息」的内容，或填写 Nomoo 版本或提交、macOS 版本和处理器架构。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce · 复现步骤
+      description: |
+        Start from a new Workspace if possible. Mention the active Tab, split layout, shell or CLI command when relevant.
+
+        请尽量从新工作区开始。必要时说明当前标签页、分屏布局、Shell 或 CLI 命令。
+      placeholder: |
+        1. Open a new Desk. 新建工作台。
+        2. Split right with ⌘D. 按 ⌘D 向右分屏。
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened? · 实际结果
+      description: Include how often this occurs and the shortest relevant error message. 请说明出现频率，并附上最简短的相关报错。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect? · 预期结果
+    validations:
+      required: true

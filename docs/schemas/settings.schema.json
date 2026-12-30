@@ -1,0 +1,315 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Nomoo settings",
+  "type": "object",
+  "properties": {
+    "language": {
+      "enum": [
+        "system",
+        "en",
+        "zh-Hans"
+      ]
+    },
+    "general": {
+      "type": "object",
+      "properties": {
+        "showHints": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "workspace": {
+      "type": "object",
+      "properties": {
+        "inheritDirectory": {
+          "type": "boolean"
+        },
+        "titleMode": {
+          "enum": [
+            "Program or folder",
+            "Folder",
+            "Terminal"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "sidebar": {
+      "type": "object",
+      "properties": {
+        "sidebarVisible": {
+          "type": "boolean"
+        },
+        "autoCollapseSingleVisibleTab": {
+          "type": "boolean"
+        },
+        "inlineSingleVisibleTab": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "terminal": {
+      "type": "object",
+      "properties": {
+        "confirmTerminal": {
+          "type": "boolean"
+        },
+        "gracefulShutdown": {
+          "type": "boolean"
+        },
+        "askBeforeForce": {
+          "type": "boolean"
+        },
+        "shutdownSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        }
+      },
+      "additionalProperties": false
+    },
+    "font": {
+      "type": "object",
+      "properties": {
+        "family": {
+          "type": "string"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "const": 0
+            },
+            {
+              "type": "integer",
+              "minimum": 9,
+              "maximum": 32
+            }
+          ]
+        },
+        "extraLineHeightPercent": {
+          "enum": [
+            0,
+            5,
+            10,
+            15,
+            20,
+            30
+          ]
+        },
+        "thicken": {
+          "type": "boolean"
+        },
+        "ligatures": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "appearance": {
+      "type": "object",
+      "properties": {
+        "colorMode": {
+          "type": "string",
+          "enum": ["system", "light", "dark"],
+          "default": "dark"
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "transparency": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "strength": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "windowBlur": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "blur": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 48
+        },
+        "tint": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 16777215
+        },
+        "customTint": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 16777215
+        }
+      },
+      "additionalProperties": false
+    },
+    "notifications": {
+      "type": "object",
+      "properties": {
+        "banners": {
+          "type": "boolean"
+        },
+        "sound": {
+          "type": "boolean"
+        },
+        "suppressFocused": {
+          "type": "boolean"
+        },
+        "privateTitles": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "privacy": {
+      "type": "object",
+      "properties": {
+        "allowTerminalCLI": {
+          "type": "boolean"
+        },
+        "saveTerminalOutput": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "openWith": {
+      "type": "object",
+      "properties": {
+        "useExternal": {
+          "type": "boolean"
+        },
+        "openCommands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "preferredApps": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "formatters": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "editor": {
+      "type": "object",
+      "properties": {
+        "wrapLines": {
+          "type": "boolean"
+        },
+        "insertSpaces": {
+          "type": "boolean"
+        },
+        "detectIndentation": {
+          "type": "boolean"
+        },
+        "smoothScrolling": {
+          "type": "boolean"
+        },
+        "scrollBeyondLastLine": {
+          "type": "boolean"
+        },
+        "folding": {
+          "type": "boolean"
+        },
+        "dragAndDrop": {
+          "type": "boolean"
+        },
+        "useTabStops": {
+          "type": "boolean"
+        },
+        "comments.insertSpace": {
+          "type": "boolean"
+        },
+        "comments.ignoreEmptyLines": {
+          "type": "boolean"
+        },
+        "copyWithSyntaxHighlighting": {
+          "type": "boolean"
+        },
+        "tabSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "wordWrapColumn": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 1000
+        },
+        "lineNumbers": {
+          "enum": [
+            "on",
+            "off",
+            "relative",
+            "interval"
+          ]
+        },
+        "renderWhitespace": {
+          "enum": [
+            "none",
+            "selection",
+            "boundary",
+            "all"
+          ]
+        },
+        "wordWrap": {
+          "enum": [
+            "on",
+            "off",
+            "bounded",
+            "wordWrapColumn"
+          ]
+        },
+        "multiCursorModifier": {
+          "enum": [
+            "alt",
+            "ctrlCmd"
+          ]
+        },
+        "autoClosingBrackets": {
+          "enum": [
+            "always",
+            "languageDefined",
+            "beforeWhitespace",
+            "never"
+          ]
+        },
+        "autoClosingQuotes": {
+          "enum": [
+            "always",
+            "languageDefined",
+            "beforeWhitespace",
+            "never"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "patternProperties": {
+        "^(\\[[\\w+-]+\\])+$": {
+          "type": "object"
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

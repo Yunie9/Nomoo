@@ -1,0 +1,28 @@
+name: Feature request · 功能建议
+description: Suggest a way to make a recurring terminal task easier. 让常用的终端操作更简单。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English and Chinese are welcome. Use a fictional project or sample data. Keep sensitive details out of this report.
+
+        欢迎使用中文或英文。请用虚构项目或示例数据说明，避免包含敏感信息。
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do? · 想完成什么任务？
+      description: Describe the steps you take today, where you lose time and how often this happens. 请说明目前的操作步骤、费时的环节和使用频率。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would improve the workflow? · 希望如何改进？
+      description: A concrete example of a shortcut, CLI command or handoff to another app helps. 可以举一个快捷键、CLI 命令或转交其他应用的例子。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What have you tried? · 已经尝试过什么方案？
+      description: Share any existing tools, settings or workarounds and where they fall short. 请描述试过的工具、设置或替代做法，以及它们的不足。

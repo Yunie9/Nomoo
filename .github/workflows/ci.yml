@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Source and CLI
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sh scripts/ci.sh
+      - name: Verify offline editors and licenses
+        run: sh scripts/check-editors.sh
+
+  build:
+    name: Apple Silicon build
+    needs: check
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      NOMOO_PROJECT_URL: ${{ github.server_url }}/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: toolchain
+        name: Identify compiler and SDK
+        run: |
+          set -euo pipefail
+          key=$(sh scripts/check-ghosttykit.sh --ci-key)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - id: engine
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .build/ci-kit
+          key: ${{ steps.toolchain.outputs.key }}
+      - id: restored
+        name: Check cached framework and build inputs
+        if: steps.engine.outputs.cache-hit == 'true'
+        run: |
+          if sh scripts/check-ghosttykit.sh --ci-cache .build/ci-kit/GhosttyKit.xcframework; then
+            echo 'verified=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning::Rebuilding GhosttyKit after cache validation failed.'
+          fi
+      - name: Install the pinned toolchain
+        if: steps.restored.outputs.verified != 'true'
+        run: sh scripts/ci-toolchain.sh
+      - name: Compile pinned GhosttyKit
+        if: steps.restored.outputs.verified != 'true'
+        run: |
+          set -euo pipefail
+          kit=$(sh scripts/build-upstream-ghosttykit.sh)
+          # Never merge a stale or partial cache with a clean build.
+          if [[ -e .build/ci-kit || -L .build/ci-kit ]]; then
+            mv .build/ci-kit "$(mktemp -d "$RUNNER_TEMP/old-kit.XXXXXX")/ci-kit"
+          fi
+          mkdir .build/ci-kit
+          ditto "$kit" .build/ci-kit/GhosttyKit.xcframework
+          sh scripts/check-ghosttykit.sh --ci-record .build/ci-kit/GhosttyKit.xcframework
+      - name: Build and verify the application and CLI
+        env:
+          NOMOO_CI_GHOSTTYKIT: ${{ github.workspace }}/.build/ci-kit/GhosttyKit.xcframework
+        run: sh scripts/package.sh --standard
+      - name: Exercise package verification on disposable copies
+        run: sh Tests/package.sh
+      - name: Collect the verified development build
+        if: github.event_name != 'pull_request'
+        run: sh scripts/ci-assets.sh dev
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: Nomoo-dev-arm64-${{ github.sha }}
+          path: ${{ runner.temp }}/artifacts/
+          if-no-files-found: error
+          retention-days: 7

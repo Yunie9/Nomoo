@@ -1,0 +1,5 @@
+[
+  {"target": "仙女座星系", "id": "M31", "time": "20:15", "frames": 24, "seconds": 60},
+  {"target": "昴星团",     "id": "M45", "time": "21:40", "frames": 36, "seconds": 30},
+  {"target": "猎户座大星云", "id": "M42", "time": "23:10", "frames": 48, "seconds": 45}
+]

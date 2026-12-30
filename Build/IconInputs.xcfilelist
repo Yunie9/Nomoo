@@ -1,0 +1,11 @@
+$(PROJECT_DIR)/scripts/build-icon.sh
+$(PROJECT_DIR)/brand/AppIcon.appiconset/icon_16x16@1x.png
+$(PROJECT_DIR)/brand/AppIcon.appiconset/icon_16x16@2x.png
+$(PROJECT_DIR)/brand/AppIcon.appiconset/icon_32x32@1x.png
+$(PROJECT_DIR)/brand/AppIcon.appiconset/icon_32x32@2x.png
+$(PROJECT_DIR)/brand/AppIcon.appiconset/icon_128x128@1x.png
+$(PROJECT_DIR)/brand/AppIcon.appiconset/icon_128x128@2x.png
+$(PROJECT_DIR)/brand/AppIcon.appiconset/icon_256x256@1x.png
+$(PROJECT_DIR)/brand/AppIcon.appiconset/icon_256x256@2x.png
+$(PROJECT_DIR)/brand/AppIcon.appiconset/icon_512x512@1x.png
+$(PROJECT_DIR)/brand/AppIcon.appiconset/icon_512x512@2x.png

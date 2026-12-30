@@ -1,0 +1,18 @@
+* text=auto
+*.sh text eol=lf
+*.swift text eol=lf
+*.py text eol=lf
+*.mjs text eol=lf
+*.yml text eol=lf
+*.csv text eol=lf
+*.png binary
+*.icns binary
+# Generated, vendored web bundles. Review the editable sources in Build/.
+Sources/NomooCode.html -diff linguist-generated=true
+Sources/NomooMarkdown.html -diff linguist-generated=true
+# Keep upstream license text byte-for-byte. CI verifies these files against
+# the editor builds or the engine notice manifest, including original spaces.
+Sources/MarkdownNotices.txt -text linguist-generated=true whitespace=-blank-at-eol,-blank-at-eof
+Sources/MonacoNotices.txt -text linguist-generated=true whitespace=-blank-at-eol,-blank-at-eof
+third-party/** -text linguist-vendored=true
+third-party/ghostty-*/*.txt whitespace=-blank-at-eol,-blank-at-eof

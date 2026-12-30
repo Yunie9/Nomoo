@@ -1,0 +1,36 @@
+html { color-scheme:light dark; background:transparent; color:#eee; font:15px/1.62 -apple-system; }
+body { margin:0 }
+.ProseMirror { outline:none; padding:8px clamp(16px,4vw,44px) 40px; min-height:100vh; box-sizing:border-box; white-space:pre-wrap; overflow-wrap:anywhere; }
+.ProseMirror > :first-child { margin-top:0 }
+h1,h2,h3,h4,h5,h6 { line-height:1.32; margin:1.3em 0 .5em; scroll-margin-top:10px }
+h1 { font-size:1.85em } h2 { font-size:1.48em } h3 { font-size:1.22em }
+p,ul,ol { margin:.55em 0 }
+li p { margin:0 }
+a { color:#84c8ff; text-decoration:none }
+a { cursor:inherit }
+::highlight(reference) { text-decoration:underline; color:#a6d9ff }
+code { font: .91em ui-monospace,monospace; background:#ffffff14; border-radius:4px; padding:.1em .28em }
+pre { padding:14px; background:#0003; border-radius:8px; overflow:auto; white-space:pre }
+pre code { background:none; padding:0 }
+hr { border:none; border-top:1px solid #ffffff38 }
+blockquote { border-left:3px solid #ffffff48; margin:1em 0; padding:0 1em; color:#ccc }
+table { border-collapse:collapse; width:100%; table-layout:fixed }
+td,th { border:1px solid #ffffff38; padding:5px 10px }
+th { background:#ffffff10 }
+img { max-width:100% }
+.ProseMirror-selectednode { outline:2px solid #84c8ff }
+::selection { background:#3072a9aa }
+
+@media (prefers-color-scheme: light) {
+  html { color:#182128 }
+  a,::highlight(reference) { color:#064f99 }
+  code,pre,th { background:#0000000e }
+  hr,blockquote,td,th { border-color:#00000035 }
+  blockquote { color:#404850 }
+  ::selection { background:#86befd99 }
+}
+@media (prefers-contrast: more) {
+  html,blockquote { color:CanvasText }
+  hr,blockquote,td,th { border-color:CanvasText }
+  a { text-decoration:underline }
+}

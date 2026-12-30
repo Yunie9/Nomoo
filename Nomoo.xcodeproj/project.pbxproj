@@ -1,0 +1,222 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		923FE525C7DAFCFC00000001 /* Nomoo project */ = {
+			isa = PBXProject;
+			attributes = { LastUpgradeCheck = 1600; BuildIndependentTargetsInParallel = 1; };
+			buildConfigurationList = 923FE525C7DAFCFC00000002;
+			developmentRegion = en;
+			knownRegions = (en, "zh-Hans", Base);
+			mainGroup = 923FE525C7DAFCFC00000003;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 923FE525C7DAFCFC00000004;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (923FE525C7DAFCFC00000005);
+		};
+		923FE525C7DAFCFC00000002 /* Project configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (923FE525C7DAFCFC00000006, 923FE525C7DAFCFC00000007);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		923FE525C7DAFCFC00000003 /* Main group */ = {
+			isa = PBXGroup;
+			children = (
+				923FE525C7DAFCFC00000008 /* Sources */,
+				923FE525C7DAFCFC00000009 /* CLI Shared */,
+				923FE525C7DAFCFC0000000A /* Build */,
+				923FE525C7DAFCFC0000000B /* Ghostty-LICENSE */,
+				923FE525C7DAFCFC00000019 /* history.sh */,
+				923FE525C7DAFCFC00000004 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		923FE525C7DAFCFC00000004 /* Products */ = {
+			isa = PBXGroup;
+			children = (923FE525C7DAFCFC0000000C /* Nomoo.app */);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		923FE525C7DAFCFC00000005 /* Nomoo target */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 923FE525C7DAFCFC0000000D;
+			buildPhases = (
+				923FE525C7DAFCFC0000000E /* Sources */,
+				923FE525C7DAFCFC0000000F /* Frameworks */,
+				923FE525C7DAFCFC00000010 /* Resources */,
+				923FE525C7DAFCFC00000011 /* Build app icon */,
+				923FE525C7DAFCFC0000001B /* Embed CLI */,
+			);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (
+				923FE525C7DAFCFC00000008 /* Sources */,
+				923FE525C7DAFCFC00000009 /* CLI Shared */,
+			);
+			name = Nomoo;
+			packageProductDependencies = ();
+			productName = Nomoo;
+			productReference = 923FE525C7DAFCFC0000000C;
+			productType = "com.apple.product-type.application";
+		};
+		923FE525C7DAFCFC00000006 /* Project Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {};
+			name = Debug;
+		};
+		923FE525C7DAFCFC00000007 /* Project Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {};
+			name = Release;
+		};
+		923FE525C7DAFCFC00000008 /* Sources */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (923FE525C7DAFCFC00000012);
+			explicitFileTypes = {};
+			explicitFolders = ();
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		923FE525C7DAFCFC00000009 /* CLI Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {};
+			explicitFolders = ();
+			name = "CLI Shared";
+			path = CLI/Shared;
+			sourceTree = "<group>";
+		};
+		923FE525C7DAFCFC0000000A /* Build */ = {
+			isa = PBXGroup;
+			children = (923FE525C7DAFCFC00000013);
+			path = Build;
+			sourceTree = "<group>";
+		};
+		923FE525C7DAFCFC0000000B /* Ghostty-LICENSE */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text;
+			name = "Ghostty-LICENSE";
+			path = "third-party/Ghostty-LICENSE";
+			sourceTree = "<group>";
+		};
+		923FE525C7DAFCFC0000000C /* Nomoo.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = Nomoo.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		923FE525C7DAFCFC0000000D /* Target configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (923FE525C7DAFCFC00000014, 923FE525C7DAFCFC00000015);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		923FE525C7DAFCFC0000000E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		923FE525C7DAFCFC0000000F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		923FE525C7DAFCFC00000010 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (923FE525C7DAFCFC00000016, 923FE525C7DAFCFC00000018, 923FE525C7DAFCFC0000001A);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		923FE525C7DAFCFC00000011 /* Build app icon */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			inputFileListPaths = ("$(PROJECT_DIR)/Build/IconInputs.xcfilelist");
+			outputFileListPaths = ("$(PROJECT_DIR)/Build/IconOutputs.xcfilelist");
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Nomoo.iconset/",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Nomoo.icns",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nsh \"$PROJECT_DIR/scripts/build-icon.sh\" \"$PROJECT_DIR/brand/AppIcon.appiconset\" \"$DERIVED_FILE_DIR/Nomoo.iconset\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Nomoo.icns\"\n";
+		};
+		923FE525C7DAFCFC0000001B /* Embed CLI */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			name = "Embed CLI";
+			inputPaths = ("$(PROJECT_DIR)/.build/xcode-cli/$(CONFIGURATION)/nomoo");
+			outputPaths = ("$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/nomoo");
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nmkdir -p \"$(dirname \"$SCRIPT_OUTPUT_FILE_0\")\"\ncp \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
+		923FE525C7DAFCFC00000012 /* Source membership exceptions */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (Info.plist, m0.ghostty);
+			target = 923FE525C7DAFCFC00000005;
+		};
+		923FE525C7DAFCFC00000013 /* Nomoo.xcconfig */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.xcconfig;
+			path = Nomoo.xcconfig;
+			sourceTree = "<group>";
+		};
+		923FE525C7DAFCFC00000014 /* Target Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 923FE525C7DAFCFC00000013;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		923FE525C7DAFCFC00000015 /* Target Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 923FE525C7DAFCFC00000013;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		923FE525C7DAFCFC00000016 /* Ghostty-LICENSE in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 923FE525C7DAFCFC0000000B;
+		};
+		923FE525C7DAFCFC00000017 /* m0.ghostty */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text;
+			name = m0.ghostty;
+			path = Sources/m0.ghostty;
+			sourceTree = SOURCE_ROOT;
+		};
+		923FE525C7DAFCFC00000018 /* m0.ghostty in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 923FE525C7DAFCFC00000017;
+		};
+		923FE525C7DAFCFC00000019 /* history.sh */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.script.sh;
+			name = history.sh;
+			path = benchmarks/history.sh;
+			sourceTree = "<group>";
+		};
+		923FE525C7DAFCFC0000001A /* history.sh in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 923FE525C7DAFCFC00000019;
+		};
+	};
+	rootObject = 923FE525C7DAFCFC00000001 /* Nomoo project */;
+}

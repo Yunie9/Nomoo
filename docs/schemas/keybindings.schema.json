@@ -1,0 +1,432 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Nomoo keybindings",
+  "type": "object",
+  "properties": {
+    "activity": {
+      "type": "object",
+      "properties": {
+        "activityClearRead": {
+          "type": "string"
+        },
+        "activityEditStatus": {
+          "type": "string"
+        },
+        "activityMarkRead": {
+          "type": "string"
+        },
+        "activityReadAll": {
+          "type": "string"
+        },
+        "activityRemove": {
+          "type": "string"
+        },
+        "activitySearch": {
+          "type": "string"
+        },
+        "activityUnreadOnly": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "desk": {
+      "type": "object",
+      "properties": {
+        "deleteDesk": {
+          "type": "string"
+        },
+        "desk1": {
+          "type": "string"
+        },
+        "desk2": {
+          "type": "string"
+        },
+        "desk3": {
+          "type": "string"
+        },
+        "desk4": {
+          "type": "string"
+        },
+        "desk5": {
+          "type": "string"
+        },
+        "desk6": {
+          "type": "string"
+        },
+        "desk7": {
+          "type": "string"
+        },
+        "desk8": {
+          "type": "string"
+        },
+        "desk9": {
+          "type": "string"
+        },
+        "newDesk": {
+          "type": "string"
+        },
+        "nextDesk": {
+          "type": "string"
+        },
+        "nextPane": {
+          "type": "string"
+        },
+        "paneDown": {
+          "type": "string"
+        },
+        "paneLeft": {
+          "type": "string"
+        },
+        "paneRight": {
+          "type": "string"
+        },
+        "paneUp": {
+          "type": "string"
+        },
+        "previousDesk": {
+          "type": "string"
+        },
+        "previousPane": {
+          "type": "string"
+        },
+        "renameDesk": {
+          "type": "string"
+        },
+        "splitDown": {
+          "type": "string"
+        },
+        "splitRight": {
+          "type": "string"
+        },
+        "toggleDesk": {
+          "type": "string"
+        },
+        "toggleDeskDisclosure": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "editor": {
+      "type": "object",
+      "properties": {
+        "chooseExternal": {
+          "type": "string"
+        },
+        "find": {
+          "type": "string"
+        },
+        "nomoo.format": {
+          "type": "string"
+        },
+        "nomoo.nextWord": {
+          "type": "string"
+        },
+        "nomoo.previousWord": {
+          "type": "string"
+        },
+        "openExternal": {
+          "type": "string"
+        },
+        "outline": {
+          "type": "string"
+        },
+        "panelLine": {
+          "type": "string"
+        },
+        "preview": {
+          "type": "string"
+        },
+        "save": {
+          "type": "string"
+        },
+        "toggleEditing": {
+          "type": "string"
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "when": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "command"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "global": {
+      "type": "object",
+      "properties": {
+        "about": {
+          "type": "string"
+        },
+        "bringAllToFront": {
+          "type": "string"
+        },
+        "chooseFile": {
+          "type": "string"
+        },
+        "closeTools": {
+          "type": "string"
+        },
+        "closeWindow": {
+          "type": "string"
+        },
+        "commands": {
+          "type": "string"
+        },
+        "confirm": {
+          "type": "string"
+        },
+        "copy": {
+          "type": "string"
+        },
+        "copyDiagnostics": {
+          "type": "string"
+        },
+        "cut": {
+          "type": "string"
+        },
+        "feedback": {
+          "type": "string"
+        },
+        "filesEnter": {
+          "type": "string"
+        },
+        "filesExternal": {
+          "type": "string"
+        },
+        "filesFolder": {
+          "type": "string"
+        },
+        "filesParent": {
+          "type": "string"
+        },
+        "filesRefresh": {
+          "type": "string"
+        },
+        "filesReveal": {
+          "type": "string"
+        },
+        "findNext": {
+          "type": "string"
+        },
+        "findPrevious": {
+          "type": "string"
+        },
+        "goBack": {
+          "type": "string"
+        },
+        "goForward": {
+          "type": "string"
+        },
+        "hideOthers": {
+          "type": "string"
+        },
+        "jumpToUnread": {
+          "type": "string"
+        },
+        "lastLocation": {
+          "type": "string"
+        },
+        "manualUpdate": {
+          "type": "string"
+        },
+        "newWindow": {
+          "type": "string"
+        },
+        "openConfigFolder": {
+          "type": "string"
+        },
+        "paste": {
+          "type": "string"
+        },
+        "projectPage": {
+          "type": "string"
+        },
+        "quickFile": {
+          "type": "string"
+        },
+        "quickFileKey": {
+          "type": "string"
+        },
+        "recentFiles": {
+          "type": "string"
+        },
+        "redo": {
+          "type": "string"
+        },
+        "reloadSettings": {
+          "type": "string"
+        },
+        "revealFile": {
+          "type": "string"
+        },
+        "selectAll": {
+          "type": "string"
+        },
+        "sendNotice": {
+          "type": "string"
+        },
+        "shortcutSettings": {
+          "type": "string"
+        },
+        "showActivity": {
+          "type": "string"
+        },
+        "showAll": {
+          "type": "string"
+        },
+        "showFiles": {
+          "type": "string"
+        },
+        "showSettings": {
+          "type": "string"
+        },
+        "terminate": {
+          "type": "string"
+        },
+        "toggleFullScreen": {
+          "type": "string"
+        },
+        "undo": {
+          "type": "string"
+        },
+        "userGuide": {
+          "type": "string"
+        },
+        "windowZoom": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "tab": {
+      "type": "object",
+      "properties": {
+        "closeFocusedItem": {
+          "type": "string"
+        },
+        "editTab": {
+          "type": "string"
+        },
+        "newTab": {
+          "type": "string"
+        },
+        "nextTab": {
+          "type": "string"
+        },
+        "nextTabAlt": {
+          "type": "string"
+        },
+        "previousTab": {
+          "type": "string"
+        },
+        "previousTabAlt": {
+          "type": "string"
+        },
+        "renameTab": {
+          "type": "string"
+        },
+        "tabStatus": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "terminal": {
+      "type": "object",
+      "properties": {
+        "zoomIn": {
+          "type": "string"
+        },
+        "zoomOut": {
+          "type": "string"
+        },
+        "zoomReset": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "workspace": {
+      "type": "object",
+      "properties": {
+        "chooseWorkspace": {
+          "type": "string"
+        },
+        "closeWorkspace": {
+          "type": "string"
+        },
+        "newWorkspaceFromFolder": {
+          "type": "string"
+        },
+        "nextWorkspace": {
+          "type": "string"
+        },
+        "previousWorkspace": {
+          "type": "string"
+        },
+        "renameWorkspace": {
+          "type": "string"
+        },
+        "setRoot": {
+          "type": "string"
+        },
+        "showHistory": {
+          "type": "string"
+        },
+        "toggleSidebar": {
+          "type": "string"
+        },
+        "toggleWorkspace": {
+          "type": "string"
+        },
+        "workspace1": {
+          "type": "string"
+        },
+        "workspace2": {
+          "type": "string"
+        },
+        "workspace3": {
+          "type": "string"
+        },
+        "workspace4": {
+          "type": "string"
+        },
+        "workspace5": {
+          "type": "string"
+        },
+        "workspace6": {
+          "type": "string"
+        },
+        "workspace7": {
+          "type": "string"
+        },
+        "workspace8": {
+          "type": "string"
+        },
+        "workspace9": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

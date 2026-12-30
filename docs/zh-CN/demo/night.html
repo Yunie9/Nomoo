@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>夜航手记 · 第 07 夜</title>
+<style>
+* { box-sizing: border-box }
+body { margin:0; background:#0b1323; color:#f2f5fc; font:14px/1.6 -apple-system,sans-serif }
+main { max-width:780px; margin:auto; padding:clamp(18px,5vw,48px) }
+header,footer,.row { display:flex; align-items:center; justify-content:space-between; gap:10px }
+header,footer,small,b { font:12px ui-monospace,monospace; letter-spacing:.05em; color:#9faccc }
+header { color:#8de0d3; letter-spacing:.15em }
+.hero { position:relative; isolation:isolate; margin:24px 0; overflow:hidden; border-radius:20px;
+  padding:26px; background:linear-gradient(120deg,#172947,#24204b); border:1px solid #ffffff18 }
+svg { position:absolute; right:-12px; top:0; width:54%; height:100%; z-index:-1 }
+h1 { font-size:22px; margin:0 0 24px }
+strong { font:500 64px/1 ui-rounded,-apple-system,sans-serif; letter-spacing:-.05em }
+p { margin:10px 0 0; color:#c5d1ed }
+section { padding:16px 0; border-top:1px solid #ffffff19 }
+.row { flex-wrap:wrap }
+b { color:var(--accent); margin-right:10px }
+.track { height:6px; border-radius:6px; background:#ffffff0e; margin-top:13px }
+.track div { width:var(--width); height:100%; border-radius:inherit; background:var(--accent) }
+footer a { color:inherit }
+footer { margin-top:24px; flex-wrap:wrap }
+@media(max-width:400px) { svg { opacity:.48; right:-26px } .hero { padding:18px } }
+</style>
+<main>
+  <header><span>✦ NIGHT LOG</span><span>第 07 夜</span></header>
+  <div class="hero">
+    <svg viewBox="0 0 240 210" aria-hidden="true">
+      <defs>
+        <radialGradient id="halo">
+          <stop stop-color="#a6c8ff" stop-opacity=".42"/>
+          <stop offset="1" stop-color="#8194ff" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <circle cx="119" cy="99" r="101" fill="url(#halo)"/>
+      <g stroke="#c3d9ff" fill="none" opacity=".32">
+        <circle cx="119" cy="99" r="82" stroke-dasharray="2 6"/>
+        <circle cx="119" cy="99" r="58" opacity=".5"/>
+        <path d="M67 38L143 58L126 95L107 102L88 111L70 159L147 168L126 95M88 111L67 38"/>
+      </g>
+      <g fill="#f0f7ff">
+        <circle cx="67" cy="38" r="4" fill="#ffc790"/><circle cx="143" cy="58" r="3"/>
+        <circle cx="126" cy="95" r="3"/><circle cx="107" cy="102" r="3"/><circle cx="88" cy="111" r="3"/>
+        <circle cx="70" cy="159" r="3"/><circle cx="147" cy="168" r="4"/>
+        <path d="M181 66l2 9 9 2-9 2-2 9-2-9-9-2 9-2zM45 105l1 5 5 1-5 1-1 5-1-5-5-1 5-1z"/>
+      </g>
+    </svg>
+    <h1>夜航手记</h1>
+    <strong>78</strong> 分钟
+    <p>总曝光 · 108 帧</p>
+  </div>
+  <section style="--accent:#a4bdff;--width:66.67%">
+    <div class="row"><span><b>M31</b>仙女座星系</span><small>20:15 · 24 min</small></div>
+    <div class="track"><div></div></div>
+  </section>
+  <section style="--accent:#8de0d3;--width:50%">
+    <div class="row"><span><b>M45</b>昴星团</span><small>21:40 · 18 min</small></div>
+    <div class="track"><div></div></div>
+  </section>
+  <section style="--accent:#ffc790;--width:100%">
+    <div class="row"><span><b>M42</b>猎户座大星云</span><small>23:10 · 36 min</small></div>
+    <div class="track"><div></div></div>
+  </section>
+  <footer><span>模拟观测 · 静态快照</span><a href="../../../demo/night.html" lang="en" hreflang="en">English</a><span>20:15 — 23:46</span></footer>
+</main>
+</html>

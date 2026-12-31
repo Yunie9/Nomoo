@@ -56,6 +56,7 @@ python3 -I scripts/check-doc-links.py
 if [ "$#" -eq 1 ]; then exit 0; fi
 
 sh Tests/release.sh
+python3 -I Tests/distribution.py
 sh Tests/engine.sh
 
 mkdir -p .build/ci

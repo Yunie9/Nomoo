@@ -60,6 +60,26 @@ v$version-rc.3"
     git switch -q main
     reject "v$version-rc.4"
 
+    (
+        mkdir -p docs/releases docs/zh-CN
+        for f in docs/releases/README.md docs/releases/README.zh-CN.md; do
+            printf '# Notes\n| v0.0.1 |\n' > "$f"
+        done
+        for f in CHANGELOG.md docs/zh-CN/CHANGELOG.md; do
+            printf '# Changes\n## 0.0.1\n' > "$f"
+        done
+        git commit -qm "fix: private subject" --allow-empty
+        sh scripts/release.sh 100.0.0 --draft-notes >/dev/null
+        grep -Fq 'Fixes' docs/releases/v100.0.0/en.md
+        grep -Fq '问题修复' docs/releases/v100.0.0/zh-CN.md
+        grep -Fq '## 100.0.0' CHANGELOG.md
+        grep -Fq '| v100.0.0 |' docs/releases/README.zh-CN.md
+        if grep -Fq 'private subject' docs/releases/v100.0.0/*.md; then exit 1; fi
+        if sh scripts/release.sh 100.0.0 --check-notes 2>/dev/null; then exit 1; fi
+        if sh scripts/release.sh 100.0.0 --draft-notes 2>/dev/null; then exit 1; fi
+        rm -rf docs CHANGELOG.md
+    )
+
     # Both CI jobs should export exactly one matching, self-consistent package.
     export RUNNER_TEMP="$repo/runner" GITHUB_OUTPUT="$repo/outputs"
     mkdir -p "$RUNNER_TEMP" .build/releases

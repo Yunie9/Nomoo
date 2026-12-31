@@ -1,0 +1,99 @@
+name: Distribute
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Recheck and distribute the latest stable release (vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nomoo-homebrew
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.event.release.tag_name }}
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'Yunie9/Nomoo' &&
+      ((github.event_name == 'release' && !github.event.release.prerelease && !contains(github.event.release.tag_name, '-')) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ${{ vars.NOMOO_MACOS_RUNNER || 'macos-15' }}
+    timeout-minutes: 30
+    outputs:
+      artifact: ${{ steps.cask.outputs.artifact }}
+      checksum: ${{ steps.cask.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download public assets and verify against the tagged checkout
+        id: cask
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/assets"
+          mkdir "$assets"
+          python3 -I scripts/distribute.py download "$TAG" "$assets"
+          commit=$(NOMOO_MAIN_REF=origin/main sh scripts/ci-tag.sh "$TAG")
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then test "$commit" = "$GITHUB_SHA"; fi
+          git worktree add --detach "$RUNNER_TEMP/tagged" "$commit"
+          python3 -I "$RUNNER_TEMP/tagged/scripts/homebrew-cask.py" "$assets" > "$assets/nomoo.rb"
+          echo "artifact=verified-cask-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "checksum=$(shasum -a 256 "$assets/nomoo.rb" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Test Cask installation, upgrade when applicable, CLI and removal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/ci-homebrew.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.cask.outputs.artifact }}
+          path: ${{ runner.temp }}/assets/nomoo.rb
+          if-no-files-found: error
+          retention-days: 7
+
+  tap:
+    needs: verify
+    environment: homebrew
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.verify.outputs.artifact }}
+          path: verified
+      - name: Verify handoff and check Tap authorization
+        env:
+          CHECKSUM: ${{ needs.verify.outputs.checksum }}
+          CONFIGURED: ${{ secrets.NOMOO_TAP_TOKEN != '' }}
+        run: |
+          echo "$CHECKSUM  verified/nomoo.rb" | sha256sum -c -
+          if [ "$CONFIGURED" != true ]; then
+            echo "::error::Set NOMOO_TAP_TOKEN in the homebrew environment, then rerun Distribute."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Yunie9/homebrew-tap
+          ref: main
+          token: ${{ secrets.NOMOO_TAP_TOKEN }}
+          persist-credentials: true
+          path: tap
+      - name: Recheck Latest and push only Casks/nomoo.rb
+        working-directory: tap
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I ../scripts/distribute.py publish "$TAG" ../verified

@@ -39,4 +39,10 @@
 
 ## Homebrew
 
-Apple Silicon 正式版可从工作流产物 **release-assets** 取得 `nomoo.rb`。也可在对应标签的检出目录，用三份配套附件运行 `python3 -I scripts/homebrew-cask.py /path/to/downloads > nomoo.rb` 重新生成。对照已发布 ZIP 核对 URL 和 SHA-256。正式发布后再审核并提交到 [Tap](https://github.com/Yunie9/homebrew-tap) 的 `Casks/nomoo.rb`。工作流没有 Tap 写权限。在干净账户中测试 `brew install --cask yunie9/tap/nomoo`，检查应用和链接的 CLI。首次启动限制仍然适用。
+点击 **Publish release** 公开正式版后，[Distribute](../../.github/workflows/distribute.yml) 只处理标记为 Latest 的正式版。预发布版不更新 [Tap](https://github.com/Yunie9/homebrew-tap)。
+
+1. 首次配置时，在 Nomoo 创建 `homebrew` 环境，仅允许 `main` 和受保护的正式版本标签部署。将只授权 `Yunie9/homebrew-tap`、具有 Contents 读写权限的细粒度令牌保存为该环境的 `NOMOO_TAP_TOKEN`。写入遵循 Tap 的分支规则。令牌可写整个 Tap 仓库，脚本只提交 `Casks/nomoo.rb`。
+2. 只读的 macOS 任务从公开地址下载 ZIP、校验文件和构建清单，核对 GitHub 摘要，使用对应标签中的验包工具验证签名、资源、版本和提交，重新生成 Cask。首次验证安装，已有旧版时先安装旧版再升级。检查应用、CLI 链接和清单，最后卸载。签名任务已验证 CLI 版本。此测试保留隔离属性，首次打开仍需[人工验收](Packaging.md)。
+3. 独立 Linux 任务核对 Cask 摘要，再次检查 Latest 和 ZIP 摘要，仅将验证过的版本推送到 Tap。内容相同则跳过，拒绝降级和同版本覆盖。缺少令牌、安装失败或推送受阻不会撤回已公开的 Release。
+
+补发已有版本或修复配置后，选择 **Actions → Distribute → Run workflow**，选择 `main`，填写当前 Latest 标签，例如 `v0.1.0`。无需重建标签。仅源码的正式版无法分发 Cask。人工恢复可在对应标签下用三份正式附件运行 `python3 -I scripts/homebrew-cask.py /path/to/downloads > nomoo.rb`，审核后按 Tap 的规则提交。

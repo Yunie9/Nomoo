@@ -13,20 +13,29 @@ The first stable release is `v0.1.0`. Reserve subsequent `v0.1.x` releases for b
 
 ## Prepare a release
 
+Fetch tags in a full clone and generate a draft for the next version. For example, for a patch release run
+
+```sh
+git fetch origin --tags
+./scripts/release.sh 0.1.1 --draft-notes
+```
+
+The command groups non-merge commits since the previous reachable stable tag and links them in both languages. Prereleases start at the preceding reachable version. It adds entries to both indexes and changelogs and prints commit subjects only in the terminal. Rewrite the list for users, complete the installation, upgrade and changelog sections, then remove `<!-- NOMOO-DRAFT -->` from both notes after review. The command refuses an existing version directory and never commits or pushes.
+
 1. Start on `main` at the same commit as `origin/main`, with an empty staging area. Configure Git push access and a signing key for `git tag -s`. Confirm branch rules allow the atomic push.
-2. Create `docs/releases/<tag>/en.md` and `zh-CN.md`. Update both indexes here and both changelogs. Leave these edits unstaged. Commit any other changes separately.
+2. Review `docs/releases/<tag>/en.md` and `zh-CN.md`, both indexes and both changelogs. Leave these edits unstaged. Commit any other changes separately.
 3. Explain what users can do, how to install or build this exact version, and any limitations or upgrade steps. Keep both editions consistent. Use absolute GitHub links pinned to the tag in English.
 4. Start the English file with the following line, substituting the new tag in both places. Link back with `[English](en.md)` in Chinese.
 
 ```md
-[简体中文](https://github.com/Yunie9/Nomoo/blob/v0.1.0/docs/releases/v0.1.0/zh-CN.md)
+[简体中文](https://github.com/Yunie9/Nomoo/blob/v0.1.1/docs/releases/v0.1.1/zh-CN.md)
 ```
 
 ## Run from the repository root
 
 ```sh
-./scripts/release.sh 0.1.0 --dry-run
-./scripts/release.sh 0.1.0
+./scripts/release.sh 0.1.1 --dry-run
+./scripts/release.sh 0.1.1
 ```
 
 The dry run contacts origin and checks the notes, working tree, tag availability and static project checks. It never signs, commits or pushes. The second command updates the app version, increments the build number, commits only release files, signs the tag and pushes main and the tag atomically.

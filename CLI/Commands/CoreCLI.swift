@@ -52,6 +52,12 @@ enum CoreCLI {
         "AMBIGUOUS":7, "TIMEOUT":8, "UNREACHABLE":9, "TOO_LARGE":10]
 
     static func main() {
+        // Explicitly addressing Dev from a release terminal is like calling it
+        // from an external shell. Never forward the release socket or self IDs.
+        if (CommandLine.arguments[0] as NSString).lastPathComponent == "nomoo-dev",
+           NomooProfile.current == .development, getenv("NOMOO_PROFILE").map({ String(cString: $0) }) == "release" {
+            TerminalContext.clearInheritedEnvironment()
+        }
         var args = Array(CommandLine.arguments.dropFirst())
         if args == ["__terminal_exec"] { return terminalExec() }
         let explicit = args.first == "--api"

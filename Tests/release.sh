@@ -79,6 +79,7 @@ v$version-rc.3"
         fi
         test ! -e "$RUNNER_TEMP/artifacts"
     }
+    unset NOMOO_RELEASE_SIGNING
     for mode in dev release; do
         channel=upstream-xcode
         bundle=dev.nomoo.preview
@@ -95,6 +96,15 @@ v$version-rc.3"
         mkdir -p "$package/Nomoo.app/Contents/Resources"
         printf 'nomoo.%s\n' "version=$version" "build=$build" "architecture=$arch" \
             "channel=$channel" "bundle_id=$bundle" "source.head=$commit" >"$package/BuildInfo.txt"
+        if [ "$mode" = release ]; then
+            write_archive
+            reject_assets 'missing signing mode'
+            echo nomoo.signing=adhoc >>"$package/BuildInfo.txt"
+            write_archive
+            export NOMOO_RELEASE_SIGNING=developer-id
+            reject_assets 'wrong signing mode'
+            unset NOMOO_RELEASE_SIGNING
+        fi
         write_archive
         : >"$GITHUB_OUTPUT"
         sh scripts/ci-assets.sh "$mode"
@@ -135,6 +145,19 @@ v$version-rc.3"
         echo "[Chinese](https://github.com/Yunie9/Nomoo/blob/$tag/docs/releases/$tag/zh-CN.md)" >"docs/releases/$tag/en.md"
         if sh scripts/release.sh "$tag" --dry-run 2>/dev/null; then exit 1; fi
         echo test > "docs/releases/$tag/zh-CN.md"
+        # Remote-only tags must be checked even on a shallow release checkout.
+        git --git-dir=.git/remote tag v98.1.0-beta.10 main
+        if sh scripts/release.sh "$tag" --dry-run 2>.git/rejection; then exit 1; fi
+        grep -Fq 'must be newer than remote tag v98.1.0-beta.10' .git/rejection
+        git --git-dir=.git/remote tag -d v98.1.0-beta.10
+        git --git-dir=.git/remote tag v98.1.0-alpha.10 main
+        python3 -I - <<'PYTEST'
+import runpy
+key = runpy.run_path("scripts/release.py")["precedence"]
+versions = ["v0.0.1", "v0.1.0-alpha.1", "v0.1.0-alpha.10", "v0.1.0-beta.1",
+            "v0.1.0-rc.1", "v0.1.0", "v0.1.1", "v0.1.10", "v0.2.0"]
+assert all(key(a) < key(b) for a, b in zip(versions, versions[1:]))
+PYTEST
         sh scripts/release.sh "$tag" --dry-run
         test "$(git rev-parse HEAD)" = "$before"
         git diff --exit-code

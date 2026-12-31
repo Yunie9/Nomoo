@@ -30,20 +30,26 @@ if [ "$mode" = Development ]; then
     exit "$failed"
 fi
 
-case "${NOMOO_SIGN_IDENTITY:-}" in
-    "Developer ID Application: "*)
-        set -- find-identity -v -p codesigning
-        if [ -n "${NOMOO_SIGN_KEYCHAIN:-}" ]; then set -- "$@" "$NOMOO_SIGN_KEYCHAIN"; fi
-        security "$@" | grep -Fq "\"$NOMOO_SIGN_IDENTITY\"" ||
-            missing 'Developer ID Application identity unavailable'
-        ;;
-    *) missing 'set NOMOO_SIGN_IDENTITY to the full Developer ID Application identity' ;;
-esac
-[ -n "${NOMOO_NOTARY_PROFILE:-}" ] || missing 'set NOMOO_NOTARY_PROFILE to a notarytool keychain profile'
 [ -n "${NOMOO_PROJECT_URL:-}" ] || missing 'set NOMOO_PROJECT_URL to the published GitHub repository'
-for tool in notarytool stapler; do
-    xcrun --find "$tool" >/dev/null 2>&1 || missing "Xcode $tool unavailable"
-done
+case "${NOMOO_RELEASE_SIGNING:-adhoc}" in
+    adhoc) ;;
+    developer-id)
+        case "${NOMOO_SIGN_IDENTITY:-}" in
+            "Developer ID Application: "*)
+                set -- find-identity -v -p codesigning
+                if [ -n "${NOMOO_SIGN_KEYCHAIN:-}" ]; then set -- "$@" "$NOMOO_SIGN_KEYCHAIN"; fi
+                security "$@" | grep -Fq "\"$NOMOO_SIGN_IDENTITY\"" ||
+                    missing 'Developer ID Application identity unavailable'
+                ;;
+            *) missing 'set NOMOO_SIGN_IDENTITY to the full Developer ID Application identity' ;;
+        esac
+        [ -n "${NOMOO_NOTARY_PROFILE:-}" ] || missing 'set NOMOO_NOTARY_PROFILE to a notarytool keychain profile'
+        for tool in notarytool stapler; do
+            xcrun --find "$tool" >/dev/null 2>&1 || missing "Xcode $tool unavailable"
+        done
+        ;;
+    *) missing 'expected adhoc or developer-id signing' ;;
+esac
 if [ ! -e .git ] || ! git rev-parse --verify -q HEAD >/dev/null; then
     missing 'a source commit is required'
 elif ! changes=$(git status --porcelain --untracked-files=all); then

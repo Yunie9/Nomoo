@@ -27,6 +27,8 @@ nomoo tab move "$new" --pane self
 - 布局命令保留正在输入的 Tab。会将它移到后台的操作返回冲突。先显式切换到另一个标签再移动。需要前台聚焦时调用 `nomoo focus ID`。
 - 旧脚本的 `pane split --target TAB --right`、`tab move --target TAB --beside TAB` 和 `layout new` 保留原有行为。
 
+分屏返回 `CONFLICT` 时，先查看错误说明。当前工作台有弹窗或输入法正在组字时，先完成操作。空间不足时可放大窗口或调整比例。如果终端启动失败，请单独排查启动问题。脚本应依据错误码判断，提示文字可能调整。
+
 ## 复用一个 Desk
 
 ```sh

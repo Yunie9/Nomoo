@@ -27,6 +27,8 @@ nomoo tab move "$new" --pane self
 - Layout commands preserve the Tab receiving input. An operation that would move it into the background returns a conflict. Explicitly switch to another Tab before moving it. Use `nomoo focus ID` to bring a target to the foreground.
 - Existing scripts using `pane split --target TAB --right`, `tab move --target TAB --beside TAB` and `layout new` retain their original behavior.
 
+If a split returns `CONFLICT`, read the message before retrying. An open dialog or active text composition can block changes to the visible Desk. If space is limited, enlarge the window or adjust the ratio. A terminal startup failure requires a different check. Scripts should branch on the error code, since the wording may change.
+
 ## Reuse a Desk
 
 ```sh

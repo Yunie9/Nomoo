@@ -6,12 +6,15 @@ English · [简体中文](zh-CN/CLI.md)
 
 Open a terminal in Nomoo to use `nomoo`. If your shell startup files reset `PATH`, run `"$NOMOO_CLI_PATH" help`. From another app, use `Nomoo.app/Contents/Helpers/nomoo`. Start Nomoo before trying to control windows or sessions.
 
-**Running both builds.** Each bundled CLI defaults to its own app. A standalone SwiftPM build targets Nomoo Dev. Within a Nomoo terminal, use `"$NOMOO_CLI_PATH"` to address its exact instance. If the helper and the terminal belong to different builds, the CLI rejects the inherited connection. It never retries against the other app.
+**Running both builds.** Each bundled `nomoo` defaults to its own app and refuses to inherit a connection from the other build. A standalone SwiftPM build targets Nomoo Dev. Use `"$NOMOO_CLI_PATH"` for the current terminal's instance.
 
-To check Nomoo Dev from a release terminal, run this from the repository root. The clean environment applies to this command alone and drops the calling Tab's context.
+**Nomoo Dev** shows `DEV` at the top of the sidebar. Its extra command `nomoo-dev` preserves the current Tab inside Dev. Invoked from a release terminal, it discards the release connection and Tab IDs and addresses the primary Dev instance. Use an explicit Dev ID instead of `self` there. Start Dev first.
+
+From the project root, use the stable path below. To make `nomoo-dev` available in another shell, optionally link it into an existing directory on your PATH. The second command assumes `~/.local/bin` exists and leaves existing files in place.
 
 ```sh
-env -i HOME="$HOME" PATH=/usr/bin:/bin .build/releases/Nomoo-latest-dev/Nomoo.app/Contents/Helpers/nomoo capabilities --json
+.build/releases/Nomoo-latest-dev/Nomoo.app/Contents/Helpers/nomoo-dev capabilities --json
+ln -s "$PWD/.build/releases/Nomoo-latest-dev/Nomoo.app/Contents/Helpers/nomoo-dev" "$HOME/.local/bin/nomoo-dev"
 ```
 
 These examples put `--api 2` before the command name. Always specify the API version in scripts, especially for [commands that retain legacy behavior](#compatibility-with-older-scripts), such as `workspace list`, `desk new`, and `file open`.
@@ -161,6 +164,8 @@ JSON
 
 `workspace close [ID] [--dry-run]` archives a Workspace. You can reconnect to running sessions if the original window still holds them. Restoring from disk starts new shells. In the entries returned by `workspace history`, `inMemory` means the original window still holds the Workspace and `running` means at least one terminal session is alive.
 
+During an archive, terminal commands targeting that Workspace and layout changes in its window can return `BUSY`. Nomoo saves the layout in the background and defers autosaves from other windows until the archive finishes. Wait for the reply before closing, deleting or reopening another Workspace. You can still read and send input to existing terminals in other Workspaces. Nomoo checks that the client is connected and the request has time left before committing the layout. A timeout after that check can leave the archive committed.
+
 ```sh
 nomoo --api 2 workspace history --json
 nomoo --api 2 workspace reopen "$workspace" --focus --json
@@ -169,6 +174,8 @@ nomoo --api 2 workspace reopen "$workspace" --focus --json
 Set `$workspace` to the full ID from a history entry. Omit `--focus` to restore in the background. The returned `reusedSessions` field tells you whether Nomoo reused sessions. With read-only storage, you can still query history, but archiving, reopening, and deleting return `BUSY`. If an archive or restore request gets no response, check the active Workspace list and history before trying again.
 
 **The following operations end sessions or permanently delete history.** `tab close`, `pane close`, and `desk close` close the specified content. Closing the last Tab also removes the empty Desk. If the Workspace becomes empty, Nomoo removes it without archiving it. `workspace delete ID` accepts only the full ID of an archived Workspace.
+
+Reopening and deleting a Workspace write the layout in the background. Wait for the reopen reply or the final deletion status before starting another archive operation. Before stopping a job in a closed Workspace, Nomoo checks that it can save both the active layout and the archive. If storage fails after shutdown, the archive can remain available, but stopped jobs must be restarted.
 
 First, preview the operation with the full target ID. Check `tabIds`, `sessionIds`, `foreground`, `dirtyTabIds`, `removesDesk`, and `removesWorkspace`. Save any unsaved edits.
 

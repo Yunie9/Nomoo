@@ -155,6 +155,28 @@ def check(app, cli):
             run("terminal","wait","--tab",running,"--text","CLOSE_READY","--timeout","5")
             notice = run("--api","2","notify","--kind","waiting","--title","Closing","--silent","--tab",running)
 
+            # Block layout publication before interrupting the foreground job.
+            state = folder / "state.json"
+            backup = folder / "state.backup"
+            if state.exists():
+                state.rename(backup)
+            state.mkdir()
+            try:
+                preview = run("tab", "close", running, "--dry-run")
+                op = run("tab", "close", running, "--yes", "--if-revision", preview["revision"])
+                for _ in range(100):
+                    if op["state"] != "pending":
+                        break
+                    time.sleep(.05)
+                    op = run("operation", "get", op["operationId"])
+                assert op["state"] == "failed" and "before stopping" in op["message"], op
+                assert not marker.exists() and run("tab", "get", running)["id"] == running
+            finally:
+                state.rmdir()
+                if backup.exists():
+                    backup.rename(state)
+            print("PASS failed checkpoint leaves foreground job running and allows retry")
+
             def while_closing():
                 try:
                     assert run("tab","get",running)["id"] == running
@@ -221,7 +243,12 @@ def check(app, cli):
             assert before, "Missing output snapshots before disabling history"
             host = start()
             assert not any(item.startswith("terminal.") for item in run("capabilities")["actions"])
-            target = run("tab","list")[0]["id"]
+            current = run("tab","list")[0]
+            target = current["id"]
+            assert run("--api","2","workspace","list")
+            assert run("--api","2","layout","export","--desk",current["deskId"])
+            notice = run("--api","2","notify","--kind","waiting","--title","Privacy","--silent","--tab",target)
+            assert run("notification","get",notice["id"])["title"] == "Privacy"
             for verb, args in [("read", []), ("type", ["test"]), ("spawn", ["--", "/usr/bin/true"])]:
                 assert run("terminal",verb,"--tab",target,*args,code=5)["code"] == "DENIED"
             stop()

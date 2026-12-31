@@ -37,7 +37,9 @@ Nomoo 使用 Swift、AppKit 和 GhosttyKit 构建。永久免费、开源、离�
 
 ## 构建与启动
 
-**开发者预览版** · Apple Silicon · macOS 14 及以上
+**Apple Silicon · macOS 14 及以上**
+
+在[发布页](https://github.com/Yunie9/Nomoo/releases)查看是否提供[应用安装包](Packaging.md#安装-nomoo)。如果该版本仅提供源码，或你想参与开发，可按下文构建 **Nomoo Dev**。它使用独立的设置和工作区。
 
 按[开发指南](DEVELOPMENT.md#构建应用)选用完整版 Xcode（含 Swift 6 和 Metal Toolchain），并准备 Zig 0.17.0 和 Python 3.9 或更高版本。首次构建需要联网下载依赖。
 
@@ -78,7 +80,7 @@ nomoo --api 2 notify --kind waiting --title "请复核夜航手记" --silent
 
 ## 本机数据与隐私
 
-正常退出后再次打开 Nomoo，会[恢复布局和已保存的输出](CHANGELOG.md#预览版限制)，并启动新的 Shell。Agent 和其他程序需要手动重启。
+正常退出后再次打开 Nomoo，会[恢复布局和已保存的输出](USAGE.md#关闭归档与恢复)，并启动新的 Shell。Agent 和其他程序需要手动重启。
 
 默认情况下，同一 macOS 用户下的程序可以通过 CLI 读取和控制终端。归档工作区或退出时，Nomoo 会在本机明文保存每个终端最近最多 1 MiB 的输出。可在[设置 → 通用 → 隐私](USAGE.md#本机隐私)中分别关闭这两项功能或清除已保存的输出。Shell 命令历史单独管理。
 

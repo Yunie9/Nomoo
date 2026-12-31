@@ -67,8 +67,9 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     }
 
     var didChange: (() -> Void)?
-    var prepareWindowClose: (() -> Bool)?
-    var commitWindowClose: ((_ interactive: Bool) -> Bool)?
+    var checkpointWindow: ((_ final: Bool, _ done: @escaping (Bool) -> Void) -> Void)?
+    var commitWindowClose: ((_ interactive: Bool, _ review: @escaping WorkspacePersistence.Review,
+                             _ done: @escaping (Bool) -> Void) -> Void)?
     var didClose: (() -> Void)?
     var allowClose: (() -> Bool)?
     var openReference: ((URL, Int?, NSWindow, Bool) -> Void)?
@@ -87,7 +88,9 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     private var selectedBranch: UUID?
     private(set) var archived: [UUID: WorkspaceState] = [:]
     var discardHistory: ((UUID) -> Void)?
-    var persistArchive: ((WindowState, WindowState, WorkspaceState) throws -> Void)?
+    var checkpointArchive: ((WorkspaceState, @escaping WorkspaceCheckpoints.WriteCompletion) -> Void)?
+    var layoutCommitInProgress: () -> Bool = { false }
+    var persistArchive: ((WindowState, WindowState, WorkspaceState, @escaping WorkspaceCheckpoints.WriteCompletion) -> Void)?
     var didCommitLayout: (() -> Void)?
     private lazy var navigation = WorkspaceSidebar(owner: self)
     let dragType = NSPasteboard.PasteboardType("dev.nomoo.tab")
@@ -150,7 +153,15 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     private let closure = WorkspaceClosure()
     private var closed: Bool { closure.closed }
     var closingWindow: Bool { closure.closingWindow }
+    var savingClosingOutput: Bool { closure.archivingWorkspace != nil || closure.closingWindow }
     var shutdownPending: Bool { closure.pending }
+
+    // Archiving freezes layout mutations, but unrelated PTYs remain available.
+    func blocksTerminalAccess(_ tab: UUID) -> Bool {
+        guard let workspace = closure.archivingWorkspace else { return shutdownPending }
+        guard let location = paneLocation(tab) else { return true }
+        return state.workspaces[location.workspace].id == workspace
+    }
     var terminalViews: [TerminalView] { Array(terminals.values) }
 
     func setClosingWindow(_ value: Bool) {
@@ -199,9 +210,23 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         !closed && review.accepts(readers, ids: ids, alertWindow: interactive ? window : nil)
     }
 
-    func stopForRemoval(_ ids: [UUID], interactive: Bool, beforeStop: @escaping () -> Bool = { true },
+    func stopForRemoval(_ ids: [UUID], interactive: Bool,
+                        checkpoint: WorkspaceClosure.Checkpoint? = nil, beforeStop: @escaping () -> Bool = { true },
                         completion: @escaping (Bool) -> Void) {
-        closure.remove(ids, in: self, interactive: interactive, beforeStop: beforeStop, completion: completion)
+        guard !layoutCommitInProgress() else { completion(false); return }
+        closure.remove(ids, in: self, interactive: interactive, checkpoint: checkpoint, beforeStop: beforeStop) {
+            completion($0 != nil)
+        }
+    }
+
+    func commitClose(interactive: Bool, review: CloseReview,
+                     validate: @escaping () -> Bool = { true }, completion: @escaping (Bool) -> Void) {
+        guard let commitWindowClose else { completion(true); return }
+        commitWindowClose(interactive, { [self] done in
+            FileEditorInput.drain(editorDocuments()) { [self] ready in
+                done(ready && closingWindow && accepts(review, interactive: interactive) && validate())
+            }
+        }, completion)
     }
 
     init(state: WindowState, engine: TerminalEngine, socketPath: String?, shellCommand: String? = nil,
@@ -398,22 +423,29 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
 
     @discardableResult
     func openWorkspace(_ workspace: WorkspaceState, background: Bool = false) -> WorkspaceState? {
-        try? openWorkspace(workspace, background: background, persist: nil)
+        guard canOpenWorkspace(workspace.id, background: background) else { return nil }
+        return applyWorkspace(archived[workspace.id] ?? workspace, background: background, committed: false)
     }
 
-    // Check the destination and any pending editor dialog before committing.
-    // A failed write must never reveal a tab, start a shell or consume unread notifications.
-    func openWorkspace(_ workspace: WorkspaceState, background: Bool,
-                       persist: ((WindowState) throws -> Void)?) throws -> WorkspaceState? {
-        guard !shutdownPending, background || allowClose?() != false, !shutdownPending,
-              !state.workspaces.contains(where: { $0.id == workspace.id }) else { return nil }
-        let workspace = archived[workspace.id] ?? workspace
-        if let persist {
-            var next = snapshot()
-            next.workspaces.append(snapshotWorkspace(workspace))
-            if !background { next.selectedWorkspace = workspace.id }
-            try persist(next)
-        }
+    private func canOpenWorkspace(_ id: UUID, background: Bool) -> Bool {
+        !shutdownPending && (background || allowClose?() != false) && !shutdownPending &&
+            !state.workspaces.contains(where: { $0.id == id })
+    }
+
+    func layoutForReopen(_ workspace: WorkspaceState, background: Bool) -> WindowState? {
+        guard canOpenWorkspace(workspace.id, background: background) else { return nil }
+        var next = snapshot()
+        next.workspaces.append(snapshotWorkspace(workspace))
+        if !background { next.selectedWorkspace = workspace.id }
+        return next
+    }
+
+    func applyReopen(_ workspace: WorkspaceState, background: Bool) {
+        _ = applyWorkspace(archived[workspace.id] ?? workspace, background: background, committed: true)
+    }
+
+    // Do not reveal tabs or start a shell until the active layout is durable.
+    private func applyWorkspace(_ workspace: WorkspaceState, background: Bool, committed: Bool) -> WorkspaceState? {
         state.workspaces.append(workspace)
         if background {
             archived.removeValue(forKey:workspace.id)
@@ -426,10 +458,10 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         if !showSelectedDesk() {
             // A committed restore stays reachable even if creating its first
             // surface fails. Keep the previous desk visible so it can be retried.
-            if persist == nil { state.workspaces.removeLast() }
+            if !committed { state.workspaces.removeLast() }
             state.selectedWorkspace = previous
             _ = showSelectedDesk()
-            if persist == nil { return nil }
+            if !committed { return nil }
         }
         archived.removeValue(forKey: workspace.id)
         didChange?()
@@ -1048,30 +1080,50 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         return shown
     }
 
+    enum SplitFailure: String, Error {
+        case unavailable = "The window is closing or busy."
+        case missingTarget = "The target tab is no longer in the layout."
+        case dialog = "Dismiss the open dialog before splitting this pane."
+        case composition = "Finish text composition before splitting this pane."
+        case insufficientSpace = "Not enough space to split this pane. Enlarge the window or adjust the split ratio."
+        case loadDesk = "Could not load the target desk."
+        case createTerminal = "Ghostty could not create the new terminal surface."
+    }
+
+    // Only a user-initiated split should open an alert. Automation receives the
+    // same failure directly, without leaving a sheet that blocks the next call.
     @discardableResult
-    func split(_ axis: SplitAxis, target id: UUID? = nil, before: Bool = false, ratio: Double = 0.5,
-               directory: URL? = nil, title: String? = nil, background: Bool = false) -> UUID? {
-        let id = id ?? focusedPaneID
-        guard !shutdownPending, let location = paneLocation(id) else { return nil }
+    func split(_ axis: SplitAxis, target id: UUID? = nil) -> UUID? {
+        switch splitTerminal(axis, target: id ?? focusedPaneID) {
+        case .success(let created): return created
+        case .failure(let reason):
+            if reason == .createTerminal { showTerminalError() }
+            return nil
+        }
+    }
+
+    func splitTerminal(_ axis: SplitAxis, target id: UUID, before: Bool = false, ratio: Double = 0.5,
+                       directory: URL? = nil, title: String? = nil, background: Bool = false) -> Result<UUID, SplitFailure> {
+        guard !closed, !shutdownPending else { return .failure(.unavailable) }
+        guard let location = paneLocation(id) else { return .failure(.missingTarget) }
         let entry = state.workspaces[location.workspace].desks[location.tab]
         let inherited = general.inheritDirectory ? (terminals[id]?.workingDirectory ?? location.pane.directory)
             : workspaceRootOrHome(location.workspace)
         let pane = ContentTab(directory:directory ?? inherited,title:title)
-        guard let group = entry.layout.containing(id) else { return nil }
-        let pair = SplitLayout.splitting(group,adding:pane,axis:axis,before:before,share:ratio)
-        guard let layout = entry.layout.replacing(id,with:pair),
-              canUpdateLayout(entry.id,layout:layout),
-              prepareTab(id), let canvas = canvases[entry.id] else { return nil }
-        guard makeTerminal(pane, in:canvas, split:true, desk:entry.id, layout:layout) != nil else {
-            if !background { showTerminalError() }
-            return nil
+        guard let group = entry.layout.containing(id) else { return .failure(.missingTarget) }
+        let pair = SplitLayout.splitting(group, adding: pane, axis: axis, before: before, share: ratio)
+        guard let layout = entry.layout.replacing(id, with: pair) else { return .failure(.missingTarget) }
+        if let problem = layoutBlocker(entry.id, layout: layout) { return .failure(problem) }
+        guard prepareTab(id), let canvas = canvases[entry.id] else { return .failure(.loadDesk) }
+        guard makeTerminal(pane, in: canvas, split: true, desk: entry.id, layout: layout) != nil else {
+            return .failure(.createTerminal)
         }
         state.workspaces[location.workspace].desks[location.tab].layout = layout
         if !background && entry.id == activeDesk.id {
             state.workspaces[location.workspace].desks[location.tab].focus = pane.id
         }
         refreshLayouts([entry.id], background:background)
-        return pane.id
+        return .success(pane.id)
     }
 
     /// Template import is lazy, just like restored desks. No shell starts until the desk is used.
@@ -1092,13 +1144,17 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         return true
     }
 
-    private func canUpdateLayout(_ desk:UUID, layout:SplitLayout) -> Bool {
-        guard !closed, !shutdownPending else { return false }
+    private func canUpdateLayout(_ desk: UUID, layout: SplitLayout) -> Bool {
+        layoutBlocker(desk, layout: layout) == nil
+    }
+
+    private func layoutBlocker(_ desk: UUID, layout: SplitLayout) -> SplitFailure? {
+        guard !closed, !shutdownPending else { return .unavailable }
         if desk == presentedDesk {
-            guard window.attachedSheet == nil, NSApp.modalWindow == nil,
-                  (window.firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return false }
+            guard window.attachedSheet == nil, NSApp.modalWindow == nil else { return .dialog }
+            if (window.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return .composition }
         }
-        return layout.fits(in: content.bounds.size)
+        return layout.fits(in: content.bounds.size) ? nil : .insufficientSpace
     }
 
     private var maintainingFocus = false
@@ -1147,20 +1203,32 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
 
     func closeWorkspace() { closeWorkspace(state.selectedWorkspace) }
 
-    func archiveWorkspace(_ id: UUID) throws -> Bool {
-        guard !shutdownPending, id != state.selectedWorkspace || allowClose?() != false,
-              !closed, !shutdownPending, let index = state.workspaces.firstIndex(where: { $0.id == id }) else { return false }
+    private func commitArchive(_ id: UUID, expected: WorkspaceState,
+                               completion: @escaping WorkspaceClosure.ArchiveCompletion) throws {
+        guard closure.archivingWorkspace == id, id != state.selectedWorkspace || allowClose?() != false,
+              closure.archivingWorkspace == id,
+              let index = state.workspaces.firstIndex(where: { $0.id == id }) else { throw CocoaError(.userCancelled) }
         let before = snapshot()
         var next = before
         let workspace = next.removeWorkspace(at: index)
-        try persistArchive?(before, next, workspace)
-        state = next
-        archived[id] = workspace
+        guard workspace.terminalHistoryIDs == expected.terminalHistoryIDs else { throw CocoaError(.fileWriteUnknown) }
+        guard let persistArchive else { completion(.success(next)); return }
+        persistArchive(before, next, workspace) { result in completion(result.map { next }) }
+    }
+
+    // Apply membership only. Focus, geometry and unrelated edits can change
+    // during the write. The last workspace needs the exact successor saved on disk.
+    private func applyArchive(_ id: UUID, next: WindowState) {
+        let selected = state.selectedWorkspace == id
+        if let index = state.workspaces.firstIndex(where: { $0.id == id }) {
+            let removed = state.workspaces.remove(at: index)
+            archived[id] = snapshotWorkspace(removed)
+        }
+        if state.workspaces.isEmpty { state.workspaces = next.workspaces }
+        if selected { state.selectedWorkspace = next.selectedWorkspace }
         collapsed.remove(id)
-        if before.selectedWorkspace == id { _ = showSelectedDesk() } else { updateNavigation() }
-        // A warm reopen can reuse every session before the next debounced refresh.
+        if selected { _ = showSelectedDesk() } else { updateNavigation() }
         if persistArchive != nil { didCommitLayout?() } else { didChange?() }
-        return true
     }
 
     func hasUnsavedChanges(_ id: UUID) -> Bool {
@@ -1177,13 +1245,34 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     }
 
     private func archiveAfterConfirmation(_ id: UUID) {
-        do { _ = try archiveWorkspace(id) }
-        catch {
+        archiveWorkspace(id) { [weak self] result in
+            guard let self, !closed, case .failure(let error) = result else { return }
             let alert = NomooAlert()
             alert.messageText = localized("Could not save workspace")
             alert.informativeText = error.localizedDescription
             alert.addCancelButton("Keep Open")
             alert.beginSheetModal(for: window)
+        }
+    }
+
+    func archiveWorkspace(_ id: UUID, validate: @escaping () throws -> Void = {},
+                          completion: @escaping WorkspaceCheckpoints.WriteCompletion) {
+        guard !layoutCommitInProgress(), !shutdownPending, let workspace = state.workspaces.first(where: { $0.id == id }) else {
+            completion(.failure(CocoaError(.userCancelled)))
+            return
+        }
+        closure.archive(workspace: id, operation: { [self] done in
+            let prepared: WorkspaceCheckpoints.WriteCompletion = { [self] result in
+                do {
+                    try result.get()
+                    try validate()
+                    try commitArchive(id, expected: workspace, completion: done)
+                } catch { done(.failure(error)) }
+            }
+            if let checkpointArchive { checkpointArchive(workspace, prepared) }
+            else { prepared(.success(())) }
+        }) { [self] result in
+            completion(result.map { applyArchive(id, next: $0) })
         }
     }
 
@@ -1203,74 +1292,104 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
                   current.desks.count == 1, current.desks[0].id == deskID,
                   current.desks[0].layout.contents.map(\.id) == ids else { return }
         }
-        stopForRemoval(ids, interactive: true) { [weak self] approved in
-            guard approved, let self else { return }
-            _ = finishRemoval(ids, desk: deskID, workspace: workspaceID)
+        guard !layoutCommitInProgress() else { return }
+        closure.remove(ids, in: self, interactive: true, checkpoint: nil, beforeStop: { true }) { [weak self] review in
+            guard let review, let self else { return }
+            finishRemoval(ids, desk: deskID, workspace: workspaceID, review: review) { _ in }
         }
     }
 
-    func commitRemoval(_ scope: RemovalScope,
-                       persist: @escaping (WindowState, Set<UUID>) throws -> Void) rethrows -> Bool {
-        guard scope.owner == state.id, scope.desks.count == 1, let desk = scope.desks.first else { return false }
-        return try finishRemoval(scope.tabs, desk: desk, workspace: scope.workspace, persist: persist)
+    func commitRemoval(_ scope: RemovalScope, checkpoints: WorkspaceCheckpoints,
+                       validate: @escaping () -> Bool, completion: @escaping (Bool) -> Void) {
+        guard scope.owner == state.id, scope.desks.count == 1, let desk = scope.desks.first else {
+            completion(false)
+            return
+        }
+        finishRemoval(scope.tabs, desk: desk, workspace: scope.workspace, review: CloseReview(),
+                      checkpoints: checkpoints, validate: validate, completion: completion)
     }
 
-    // Single UI / CLI transition. The CLI additionally requires a durable
-    // layout before releasing any view. Ordinary UI edits use autosave.
-    private func finishRemoval(_ ids: [UUID], desk: UUID, workspace: UUID,
-                               persist: ((WindowState, Set<UUID>) throws -> Void)? = nil) rethrows -> Bool {
+    private func finishRemoval(_ ids: [UUID], desk: UUID, workspace: UUID, review: CloseReview,
+                               checkpoints: WorkspaceCheckpoints? = nil, validate: @escaping () -> Bool = { true },
+                               completion: @escaping (Bool) -> Void) {
         guard !shutdownPending, !ids.isEmpty,
               let w = state.workspaces.firstIndex(where: { $0.id == workspace }),
-              let d = state.workspaces[w].desks.firstIndex(where: { $0.id == desk }) else { return false }
+              let d = state.workspaces[w].desks.firstIndex(where: { $0.id == desk }) else { completion(false); return }
         let entry = state.workspaces[w].desks[d]
         let members = Set(ids)
         let removed = entry.layout.contents.filter { members.contains($0.id) }
-        guard removed.count == ids.count else { return false }
-        let selected = activeDesk.id == desk
-        var next = persist == nil ? state : snapshot()
-        let remaining = next.workspaces[w].desks[d].layout.removingTabs(members)
-        if let remaining {
-            next.workspaces[w].desks[d].layout = remaining
-            if members.contains(entry.focus) {
-                let previous = entry.layout.containing(entry.focus)?.id
-                let panes = remaining.panes
-                let successor = panes.first { $0.id == previous } ?? panes[0]
-                next.workspaces[w].desks[d].focus = successor.selected
-            }
-        } else if next.workspaces[w].desks.count > 1 {
-            next.workspaces[w].desks.remove(at: d)
-            if next.workspaces[w].selectedDesk == desk {
-                let desks = next.workspaces[w].desks
-                next.workspaces[w].selectedDesk = desks[min(d, desks.count - 1)].id
-            }
-        } else if next.workspaces.count > 1 || !archived.isEmpty {
-            _ = next.removeWorkspace(at: w)
-        } else {
-            // Last window member: the window commit owns history retirement.
+        guard removed.count == ids.count else { completion(false); return }
+        let interactive = checkpoints == nil
+        if removed.count == entry.layout.contents.count, state.workspaces[w].desks.count == 1,
+           state.workspaces.count == 1, archived.isEmpty {
             setClosingWindow(true)
-            guard commitWindowClose?(persist == nil) != false else {
-                setClosingWindow(false)
-                return false
+            commitClose(interactive: interactive, review: review, validate: validate) { [self] saved in
+                guard saved else { setClosingWindow(false); completion(false); return }
+                removeDesk(entry, retireHistory: false)
+                window.close()
+                completion(true)
             }
-            removeDesk(entry, retireHistory: false)
-            window.close()
-            return true
+            return
         }
 
         let histories = Set(removed.compactMap { $0.file == nil ? ($0.historyID ?? $0.id) : nil })
-        try persist?(next, histories)
-        if persist == nil { for id in histories { discardHistory?(id) } }
-        state = next
-        if let remaining {
-            for id in ids { removeTerminal(id) }
-            if let canvas = canvases[desk] { WorkspaceLayout(owner: self).install(remaining, in: canvas, deskID: desk) }
-        } else {
-            if !next.workspaces.contains(where: { $0.id == workspace }) { collapsed.remove(workspace) }
-            removeDesk(entry, retireHistory: false)
+        // Reserve the same successor for both the disk snapshot and live layout.
+        let replacement = state.workspaces.count == 1 && state.workspaces[w].desks.count == 1 &&
+            removed.count == entry.layout.contents.count
+            ? WorkspaceState(directory: FileManager.default.homeDirectoryForCurrentUser) : nil
+        func removing(from source: WindowState) -> WindowState {
+            var next = source
+            let current = source.workspaces[w].desks[d]
+            if let remaining = current.layout.removingTabs(members) {
+                next.workspaces[w].desks[d].layout = remaining
+                if members.contains(current.focus) {
+                    let previous = current.layout.containing(current.focus)?.id
+                    let panes = remaining.panes
+                    next.workspaces[w].desks[d].focus = (panes.first { $0.id == previous } ?? panes[0]).selected
+                }
+            } else if next.workspaces[w].desks.count > 1 {
+                next.workspaces[w].desks.remove(at: d)
+                if next.workspaces[w].selectedDesk == desk {
+                    let desks = next.workspaces[w].desks
+                    next.workspaces[w].selectedDesk = desks[min(d, desks.count - 1)].id
+                }
+            } else {
+                if let replacement { next.workspaces.append(replacement) }
+                _ = next.removeWorkspace(at: w)
+            }
+            return next
         }
-        if selected { _ = showSelectedDesk() } else { updateNavigation() }
-        if persist != nil { didCommitLayout?() } else { didChange?() }
-        return true
+        func apply() {
+            let selected = activeDesk.id == desk
+            state = removing(from: state)
+            if let remaining = state.workspaces.first(where: { $0.id == workspace })?.desks.first(where: { $0.id == desk }) {
+                for id in ids { removeTerminal(id) }
+                if let canvas = canvases[desk] { WorkspaceLayout(owner: self).install(remaining.layout, in: canvas, deskID: desk) }
+            } else {
+                if !state.workspaces.contains(where: { $0.id == workspace }) { collapsed.remove(workspace) }
+                removeDesk(entry, retireHistory: false)
+            }
+            if selected { _ = showSelectedDesk() } else { updateNavigation() }
+            if interactive { didChange?() } else { didCommitLayout?() }
+            completion(true)
+        }
+        guard let checkpoints else {
+            for id in histories { discardHistory?(id) }
+            apply()
+            return
+        }
+        setClosingWindow(true)
+        checkpoints.saveRemoval(removing(from: snapshot()), retiring: histories, review: { [self] done in
+            FileEditorInput.drain(editorDocuments(ids)) { [self] ready in
+                done(ready && closingWindow && state.workspaces.indices.contains(w) &&
+                    state.workspaces[w].id == workspace && state.workspaces[w].desks.indices.contains(d) &&
+                    state.workspaces[w].desks[d].id == desk && validate())
+            }
+        }) { [self] result in
+            setClosingWindow(false)
+            guard case .success = result else { completion(false); return }
+            apply()
+        }
     }
 
     func destroyArchive(_ id: UUID) {
@@ -2236,6 +2355,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     func windowDidEnterFullScreen(_ notification: Notification) { applyWindowBlur() }
     func windowDidExitFullScreen(_ notification: Notification) { applyWindowBlur() }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard !layoutCommitInProgress() else { return false }
         closure.close(self)
         return false
     }

@@ -151,6 +151,7 @@
 "Rename Tab" = "Rename Tab";
 "Rename" = "Rename";
 "Use Automatic Title" = "Use Automatic Title";
+"Pane Actions" = "Pane Actions";
 "New Tab in Pane" = "New Tab in Pane";
 "Toggle Sidebar" = "Toggle Sidebar";
 "Drag to resize sidebar. Double-click to reset." = "Drag to resize sidebar. Double-click to reset.";
@@ -400,9 +401,14 @@
 "Find in the terminal" = "Find in the terminal";
 "Search the active terminal’s output. Press Esc to return to the prompt." = "Search the active terminal’s output. Press Esc to return to the prompt.";
 "Open files and links" = "Open files and links";
+"Command-click a path to open it in the external app. Add Shift to open it in Nomoo. In Files, select to preview and press Return to open." = "Command-click a path to open it in the external app. Add Shift to open it in Nomoo. In Files, select to preview and press Return to open.";
 "Command-click a path to open it in Nomoo. Add Shift for the external app. In Files, select to preview and press Return to open." = "Command-click a path to open it in Nomoo. Add Shift for the external app. In Files, select to preview and press Return to open.";
 "Close and restore" = "Close and restore";
-"Closing a tab ends its session. Close a Workspace to keep its layout and reopen it from Workspace History. Running processes do not resume." = "Closing a tab ends its session. Close a Workspace to keep its layout and reopen it from Workspace History. Running processes do not resume.";
+"CLI and notifications" = "CLI and notifications";
+"Run nomoo help in a Nomoo terminal. Run nomoo help notify to see how to send a notification from a script. Open Activity to review them or jump to the next unread tab." = "Run nomoo help in a Nomoo terminal. Run nomoo help notify to see how to send a notification from a script. Open Activity to review them or jump to the next unread tab.";
+"Local privacy" = "Local privacy";
+"By default, programs under your macOS account can read and control terminals via the CLI. Nomoo saves recent output as plain text on archive or quit. In Settings → General → Privacy, turn off either feature or clear saved output. Shell command history is separate." = "By default, programs under your macOS account can read and control terminals via the CLI. Nomoo saves recent output as plain text on archive or quit. In Settings → General → Privacy, turn off either feature or clear saved output. Shell command history is separate.";
+"Closing a terminal tab ends its session. Close the whole Workspace to archive it. Its terminals keep running while the original window stays open. After quitting Nomoo, restored tabs start fresh shells." = "Closing a terminal tab ends its session. Close the whole Workspace to archive it. Its terminals keep running while the original window stays open. After quitting Nomoo, restored tabs start fresh shells.";
 "Installed version %@ (%@). Compare it with the latest release and install updates manually." = "Installed version %@ (%@). Compare it with the latest release and install updates manually.";
 "Include the steps to reproduce and what you expected. Copy Diagnostics includes only build and system versions and CPU architecture. Nothing is sent automatically." = "Include the steps to reproduce and what you expected. Copy Diagnostics includes only build and system versions and CPU architecture. Nothing is sent automatically.";
 "This build has no project link. Contact the person who supplied it for updates or feedback." = "This build has no project link. Contact the person who supplied it for updates or feedback.";

@@ -80,6 +80,11 @@ clean_source() {
     test -z "$changes" || { echo 'Release requires a clean checkout.' >&2; exit 1; }
 }
 
+if "$release"; then
+    export NOMOO_RELEASE_SIGNING=${NOMOO_RELEASE_SIGNING:-adhoc}
+    validate NOMOO_RELEASE_SIGNING "$NOMOO_RELEASE_SIGNING" '^(adhoc|developer-id)$'
+fi
+
 # Check the source snapshot before starting a potentially long engine build.
 for resource in LICENSE third-party/NOTICES.md third-party/Ghostty-LICENSE CLI/Package.resolved \
                 Sources/m0.ghostty benchmarks/history.sh Sources/en.lproj/Localizable.strings Sources/en.lproj/ServicesMenu.strings \
@@ -176,6 +181,7 @@ fi
 
 plist="$app/Contents/Info.plist"
 if "$release"; then
+    rm -f "$app/Contents/Helpers/nomoo-dev"
     plutil -replace CFBundleIdentifier -string dev.nomoo.app "$plist"
     plutil -replace CFBundleName -string Nomoo "$plist"
     plutil -replace CFBundleDisplayName -string Nomoo "$plist"
@@ -192,6 +198,7 @@ fi
 {
     printf 'nomoo.build=%s\nnomoo.bundle_id=%s\n' "$build" "$(plutil -extract CFBundleIdentifier raw "$plist")"
     printf 'nomoo.version=%s\nnomoo.channel=%s\nnomoo.architecture=%s\n' "$version" "$channel" "$arch"
+    if "$release"; then printf 'nomoo.signing=%s\n' "$NOMOO_RELEASE_SIGNING"; fi
     # An exported source directory may live inside an unrelated Git checkout.
     if [ -e .git ]; then
         printf 'nomoo.source.head=%s\n' "$(git rev-parse -q --verify HEAD || printf 'uncommitted')"

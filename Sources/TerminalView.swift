@@ -116,7 +116,8 @@ final class TerminalView: NSView, NSTextInputClient, ReferenceHover {
 
     func outputForCheckpoint() throws -> String? {
         guard let capture = try captureForCheckpoint() else { return nil }
-        return capture.consume() ?? snapshot()
+        guard let output = capture.consume() ?? snapshot() else { throw CocoaError(.fileReadUnknown) }
+        return output
     }
 
     func restoreCommand(from store: WorkspaceStore, id: UUID, shellCommand: String?) -> String? {

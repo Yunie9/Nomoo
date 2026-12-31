@@ -62,7 +62,7 @@ final class ApplicationHelp: AuxiliaryWindow {
     private let actions = NSStackView()
     private let guide = NSTextView()
 
-    init(page: Page, info: ApplicationInfo, action: @escaping (String) -> Void) {
+    init(page: Page, info: ApplicationInfo, useExternal: Bool, action: @escaping (String) -> Void) {
         self.page = page
         self.info = info
         self.performAction = action
@@ -119,11 +119,11 @@ final class ApplicationHelp: AuxiliaryWindow {
         actions.orientation = .horizontal
         actions.spacing = 8
         body.addArrangedSubview(actions)
-        refresh()
+        refresh(useExternal: useExternal)
         center()
     }
 
-    func refresh() {
+    func refresh(useExternal: Bool) {
         title = localized(page == .about ? "About Nomoo" : "Nomoo User Guide")
         actions.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let ids = page == .about ? ["copyDiagnostics", "manualUpdate"] : ["shortcutSettings", "openConfigFolder"]
@@ -151,8 +151,13 @@ final class ApplicationHelp: AuxiliaryWindow {
         section("Workspaces and Desks", "Use a Workspace for a task. Each Desk keeps its own tabs and split layout.", ["chooseWorkspace", "newDesk"])
         section("Tabs and splits", "Drag a tab to a pane edge to split it, or to the middle to group tabs.", ["newTab", "splitRight", "splitDown"])
         section("Find in the terminal", "Search the active terminal’s output. Press Esc to return to the prompt.", ["find", "findNext", "findPrevious"])
-        section("Open files and links", "Command-click a path to open it in Nomoo. Add Shift for the external app. In Files, select to preview and press Return to open.", ["quickFileKey", "showFiles"])
-        section("Close and restore", "Closing a tab ends its session. Close a Workspace to keep its layout and reopen it from Workspace History. Running processes do not resume.", ["closeWorkspace", "showHistory"])
+        let fileHint = useExternal
+            ? "Command-click a path to open it in the external app. Add Shift to open it in Nomoo. In Files, select to preview and press Return to open."
+            : "Command-click a path to open it in Nomoo. Add Shift for the external app. In Files, select to preview and press Return to open."
+        section("Open files and links", fileHint, ["quickFileKey", "showFiles"])
+        section("CLI and notifications", "Run nomoo help in a Nomoo terminal. Run nomoo help notify to see how to send a notification from a script. Open Activity to review them or jump to the next unread tab.", ["showActivity", "jumpToUnread"])
+        section("Local privacy", "By default, programs under your macOS account can read and control terminals via the CLI. Nomoo saves recent output as plain text on archive or quit. In Settings → General → Privacy, turn off either feature or clear saved output. Shell command history is separate.", ["showSettings"])
+        section("Close and restore", "Closing a terminal tab ends its session. Close the whole Workspace to archive it. Its terminals keep running while the original window stays open. After quitting Nomoo, restored tabs start fresh shells.", ["closeWorkspace", "showHistory"])
         guide.textStorage?.setAttributedString(text)
     }
 
@@ -173,15 +178,15 @@ final class ApplicationHelpController: NSObject, NSWindowDelegate {
         if notification.object as? NSWindow === window { window = nil }
     }
 
-    func perform(_ id: String, directory: URL, shortcuts: @escaping () -> Void) {
+    func perform(_ id: String, directory: URL, useExternal: Bool, shortcuts: @escaping () -> Void) {
         switch id {
         case "about", "userGuide":
             let page: ApplicationHelp.Page = id == "about" ? .about : .guide
             let source = NSApp.keyWindow
             if window?.page != page {
-                let replacement = ApplicationHelp(page: page, info: info) { [weak self] action in
+                let replacement = ApplicationHelp(page: page, info: info, useExternal: useExternal) { [weak self] action in
                     if action == "shortcutSettings" { shortcuts() }
-                    else { self?.perform(action, directory: directory, shortcuts: shortcuts) }
+                    else { self?.perform(action, directory: directory, useExternal: useExternal, shortcuts: shortcuts) }
                 }
                 replacement.delegate = self
                 if let previous = window {

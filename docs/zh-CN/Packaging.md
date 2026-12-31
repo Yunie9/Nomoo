@@ -4,6 +4,16 @@
 
 [开发指南](DEVELOPMENT.md) · [GitHub 签名与发行流程](RELEASING.md) · [日常测试](TESTING.md)
 
+## 安装 Nomoo
+
+在运行 macOS 14 或更高版本的 Apple Silicon Mac 上，前往[发布页](https://github.com/Yunie9/Nomoo/releases)，展开目标版本的 **Assets**。如果只有 **Source code** 压缩包，请按下文[从源码构建](#标准-xcode-构建)。
+
+1. 将应用压缩包 `Nomoo-…-arm64.zip` 和同名的 `.zip.sha256` 校验文件下载到同一个空文件夹，保留原文件名。
+2. 在终端中进入该文件夹，运行 `shasum -a 256 -c Nomoo-*-arm64.zip.sha256`。确认对应 ZIP 文件显示 `OK` 后再继续。
+3. 解压后将 **Nomoo.app** 拖入「应用程序」，从那里打开。如果要替换旧版，请先[备份数据](#升级回退与卸载)。
+
+**首次打开**　Ad-hoc 包未经 Apple 公证，签名无法证明发布者身份。校验值用于核对下载文件与发布附件是否一致。如果 macOS 拦截启动，请阅读 [Apple 说明](https://support.apple.com/zh-cn/102445)。仅在确认来源可信且文件校验通过后，才考虑使用「系统设置 → 隐私与安全性 → 仍要打开」（如有）。保持 Gatekeeper 开启。
+
 ## 标准 Xcode 构建
 
 目标系统为 macOS 14 或更新版本。标准构建需要配有 Swift 6 的完整 Xcode、Metal Toolchain、Python 3.9 或更高版本及 Zig 0.17.0。可为本次命令指定 `DEVELOPER_DIR` 和 `NOMOO_ZIG`，无需改动系统默认开发工具。首次构建需下载固定版本的 Ghostty、Zig 依赖和 SwiftPM 依赖。仓库已包含预生成的编辑器资源，打包不需要 Node.js。
@@ -43,11 +53,11 @@ Nomoo Dev 和 Nomoo 可以同时运行，各自使用[独立的配置和会话�
 
 ## 发行打包
 
-在有完整 Xcode、Metal Toolchain 和干净发布提交的 Mac 上，准备 Developer ID Application 签名身份和 [Apple 公证工具](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution/) 的钥匙串配置。用环境变量传入完整身份名 `NOMOO_SIGN_IDENTITY` 和钥匙串配置名称 `NOMOO_NOTARY_PROFILE`。若使用单独的钥匙串，可通过 `NOMOO_SIGN_KEYCHAIN` 和 `NOMOO_NOTARY_KEYCHAIN` 分别指定路径。不把密码和私钥写进仓库。
+用完整 Xcode 和 Metal 工具链，在干净的发布提交上依次运行 `sh scripts/package.sh --check-release` 和 `sh scripts/package.sh --release`。默认的 `NOMOO_RELEASE_SIGNING=adhoc` 在本机依次签名 CLI 和应用，解压后复验两者，并在 `BuildInfo.txt` 中记录签名方式。无需 Apple 凭据，不影响 Nomoo Dev。
 
-1. 运行 `sh scripts/package.sh --check-release` 做本地检查。这一步不会提交文件，无法确认公证凭据是否有效。
-2. 确认要向 Apple 提交构建后运行 `sh scripts/package.sh --release`。脚本使用标准上游构建，以 Hardened Runtime 和安全时间戳依次签名 CLI 与应用，提交公证并等待结果，装订票据后重新压缩。解包校验签名、票据、Gatekeeper、版本、CLI 和第三方资源。失败时不更新开发包，也不发布 GitHub Release。
-3. 人工审阅最终包所用字体、引擎和声明。从真实下载地址获取 ZIP，保留隔离属性，在干净用户账户拖入「应用程序」。验证首次打开、通知授权、Finder 打开、命令行、升级、退出恢复与回退。仅在通过后发布相应架构的下载版。
+如需 Apple 公证，在两条命令前导出 `NOMOO_RELEASE_SIGNING=developer-id`，并设置完整的 Developer ID Application 身份名 `NOMOO_SIGN_IDENTITY` 与 notarytool 配置名 `NOMOO_NOTARY_PROFILE`。可通过 `NOMOO_SIGN_KEYCHAIN` 和 `NOMOO_NOTARY_KEYCHAIN` 指定钥匙串。仅此模式向 Apple 提交应用、装订票据并检查 Gatekeeper。公证失败时终止打包。
+
+人工审阅最终包所用字体、引擎和声明。从真实下载地址获取 ZIP，保留隔离属性，在干净用户账户拖入「应用程序」。验证首次打开、通知授权、Finder 打开、命令行、升级、退出恢复与回退。仅在通过后发布相应架构的下载版。
 
 ## 升级、回退与卸载
 
@@ -87,9 +97,9 @@ sh scripts/package.sh --upstream-candidate
 | `NomooMarkdown.html`、`MarkdownNotices.txt` | 核对 [Milkdown](MARKDOWN.md) 离线资源与打包模块声明 |
 | `Ghostty-LICENSE`、`Ghostty-Third-Party/` | 所有包核对 Ghostty 许可。固定上游版本还核对引擎及字体声明清单。符合归档摘要和构建条件的 arm64 候选包附上[检查记录](../../third-party/Ghostty-1.4.0-arm64-candidate-audit.md) |
 
-公开分发前仍须复核实际链接结果、图标字形署名与商标、分发签名和公证。[Nerd Fonts 3.4.0 审查表](https://github.com/ryanoasis/nerd-fonts/blob/v3.4.0/license-audit.md) 将 Font Logos 标为 Unlicensed。检查字体版本后，已补入 [Font Logos 1.3.0 许可原文](../../third-party/ghostty-1.4.0/FontLogos-LICENSE.txt)。出处与核验范围见 [Ghostty 第三方清单](../../third-party/ghostty-1.4.0/README.md)。`ghostty.notice_scope=base-license` 表示该引擎没有匹配的完整清单，仅供本机对照。
+公开分发前仍须复核实际链接结果、图标字形署名与商标、分发签名及适用的公证结果。[Nerd Fonts 3.4.0 审查表](https://github.com/ryanoasis/nerd-fonts/blob/v3.4.0/license-audit.md) 将 Font Logos 标为 Unlicensed。检查字体版本后，已补入 [Font Logos 1.3.0 许可原文](../../third-party/ghostty-1.4.0/FontLogos-LICENSE.txt)。出处与核验范围见 [Ghostty 第三方清单](../../third-party/ghostty-1.4.0/README.md)。`ghostty.notice_scope=base-license` 表示该引擎没有匹配的完整清单，仅供本机对照。
 
-进入与构建版本对应的源码目录，运行[归档校验脚本](../../scripts/verify-package.py)。请把 ZIP、`.zip.sha256` 和 `BuildInfo.txt` 放在同一目录。复验不会执行归档中的程序。正式包还会检查公证票据和 Gatekeeper 评估结果。
+进入与构建版本对应的源码目录，运行[归档校验脚本](../../scripts/verify-package.py)。请把 ZIP、`.zip.sha256` 和 `BuildInfo.txt` 放在同一目录。复验不会执行归档中的程序。Developer ID 包还会检查公证票据和 Gatekeeper 评估结果。
 
 ```sh
 python3 -I scripts/verify-package.py .build/releases/Nomoo-latest-dev/*.zip

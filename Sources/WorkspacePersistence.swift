@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 // The PTY belongs to the main actor. Its completed VT export is a private
 // temporary file which the writer can consume without touching the surface.
@@ -32,13 +33,15 @@ final class WorkspacePersistence {
     private let writer = DispatchQueue(label: "dev.nomoo.workspace-writer", qos: .utility)
     private let disk: WorkspaceTransactions
     private var activeWrite: UUID?
+    private(set) var committingLayout = false
+    private var clearingOutput = false
     private var followUp: (() -> Void)?
     private var pendingRetirements = Set<UUID>()
 
     var store: WorkspaceStore { disk.store }
     var canSave: Bool { disk.canSave }
     var readOnlyReason: Error? { disk.readOnlyReason }
-    var maintenanceError: Error? { writer.sync { disk.maintenanceError } }
+    var maintenanceError: Error? { disk.maintenanceError }
     var retired: Set<UUID> { writer.sync { disk.retired }.union(pendingRetirements) }
 
     init(store: WorkspaceStore) { disk = WorkspaceTransactions(store: store) }
@@ -62,7 +65,7 @@ final class WorkspacePersistence {
     func autosave(snapshot: @escaping () -> [WindowState]?,
                   completion: @escaping @MainActor @Sendable (Result<Void, Error>) -> Void) {
         guard canSave else { completion(.failure(CocoaError(.fileWriteNoPermission))); return }
-        guard activeWrite == nil else {
+        guard activeWrite == nil, !committingLayout else {
             followUp = { [weak self] in self?.autosave(snapshot: snapshot, completion: completion) }
             return
         }
@@ -86,27 +89,12 @@ final class WorkspacePersistence {
         }
     }
 
-    // Explicit layout changes include a current snapshot. Their commit must
-    // follow prior writes without waiting for any main-queue completion.
-    private func commit(_ change: (WorkspaceTransactions) throws -> Void) throws {
-        let candidates = takeRetirements()
-        try writer.sync {
-            disk.discard(candidates)
-            try change(disk)
-        }
-        activeWrite = nil
-        followUp = nil
-    }
-
-    func save(_ windows: [WindowState]) throws {
-        try commit { try $0.save(windows) }
-    }
-
-    // Termination has paused autosaves. The current snapshot supersedes even
-    // an in-flight autosave, but its write must follow it on the same queue.
-    func prepareForQuit(_ windows: [WindowState], archives: [WorkspaceState],
-                        completion: @escaping @MainActor @Sendable (Result<Void, Error>) -> Void) {
+    // The current snapshot supersedes pending autosaves. Later edits may
+    // enqueue another save, so never cancel a debounce from the callback.
+    func checkpoint(_ windows: [WindowState], archives: [WorkspaceState] = [], deleting: UUID? = nil,
+                    completion: @escaping @MainActor @Sendable (Result<Void, Error>) -> Void) {
         guard canSave else { completion(.failure(CocoaError(.fileWriteNoPermission))); return }
+        guard !committingLayout else { completion(.failure(CocoaError(.userCancelled))); return }
         activeWrite = nil
         followUp = nil
         let candidates = takeRetirements()
@@ -115,6 +103,7 @@ final class WorkspacePersistence {
                 disk.discard(candidates)
                 try disk.save(windows)
                 try disk.updateArchives(archives)
+                if let deleting { try disk.checkDeletion(deleting, keeping: windows) }
             }
             FileIO.reply { completion(result) }
         }
@@ -134,7 +123,10 @@ final class WorkspacePersistence {
                 // Only a failed export read can reach this path. A failed
                 // history write must still surface as a retryable error.
                 FileIO.reply { [self] in
-                    guard let text = fallback() else { completion(.success(())); return }
+                    guard let text = fallback() else {
+                        completion(.failure(CocoaError(.fileReadUnknown)))
+                        return
+                    }
                     writeHistory(.plain(text), id: id, fallback: fallback, completion: completion)
                 }
                 return
@@ -144,21 +136,94 @@ final class WorkspacePersistence {
         }
     }
 
-    func archive(_ before: [WindowState], replacing window: WindowState, workspace: WorkspaceState) throws {
-        try commit { try $0.archive(before, replacing: window, workspace: workspace) }
+    typealias Completion = @MainActor @Sendable (Result<Void, Error>) -> Void
+
+    func clearSavedOutput(completion: @escaping Completion) {
+        guard canSave else { return completion(.failure(CocoaError(.fileWriteNoPermission))) }
+        guard !clearingOutput else { return completion(.failure(CocoaError(.fileWriteUnknown))) }
+        clearingOutput = true
+        writer.async { [self, store] in
+            let result = Result { try store.clearSavedOutput() }
+            FileIO.reply {
+                self.clearingOutput = false
+                completion(result)
+            }
+        }
     }
 
-    func reopen(_ id: UUID, in next: [WindowState]) throws {
-        try commit { try $0.reopen(id, in: next) }
+    func archive(_ before: [WindowState], replacing window: WindowState, workspace: WorkspaceState,
+                 completion: @escaping Completion) {
+        changeArchive({ try $0.archive(before, replacing: window, workspace: workspace) }, completion)
     }
 
-    func delete(_ id: UUID, keeping windows: [WindowState]) throws {
-        try commit { try $0.delete(id, keeping: windows) }
+    func reopen(_ id: UUID, in next: [WindowState], completion: @escaping Completion) {
+        changeArchive({ try $0.reopen(id, in: next) }, completion)
     }
 
-    func updateArchives(_ snapshots: [WorkspaceState]) throws {
-        // This only updates closed workspaces. Pending active layouts still apply.
-        try writer.sync { try disk.updateArchives(snapshots) }
+    func delete(_ id: UUID, keeping windows: [WindowState], completion: @escaping Completion) {
+        changeArchive({ try $0.delete(id, keeping: windows) }, completion)
+    }
+
+    // The live windows still have the previous membership until completion.
+    // Capture any deferred autosave only after applying the result on the main actor.
+    private func changeArchive(_ change: @escaping @Sendable (WorkspaceTransactions) throws -> Void,
+                               _ completion: @escaping Completion) {
+        guard beginChange(completion) else { return }
+        writer.async { [self, disk] in
+            let result = Result { try change(disk) }
+            FileIO.reply { [self] in finishChange(result, completion) }
+        }
+    }
+
+    private func beginChange(_ completion: Completion) -> Bool {
+        guard canSave else { completion(.failure(CocoaError(.fileWriteNoPermission))); return false }
+        guard !committingLayout else { completion(.failure(CocoaError(.userCancelled))); return false }
+        committingLayout = true
+        activeWrite = nil
+        followUp = nil
+        let candidates = takeRetirements()
+        if !candidates.isEmpty { writer.async { [disk] in disk.discard(candidates) } }
+        return true
+    }
+
+    private func finishChange(_ result: Result<Void, Error>, _ completion: Completion) {
+        completion(result)
+        committingLayout = false
+        let deferred = followUp
+        followUp = nil
+        deferred?()
+    }
+
+    typealias Review = @MainActor (@escaping (Bool) -> Void) -> Void
+
+    // Keep the old layout authoritative until the final editor acknowledgement.
+    // Only the atomic rename runs between the last check and releasing the views.
+    func remove(from windows: [WindowState], retiring ids: Set<UUID>,
+                review: @escaping Review, completion: @escaping Completion) {
+        guard beginChange(completion) else { return }
+        writer.async { [self, disk] in
+            let staged = Result { try disk.stageLayout(windows) }
+            FileIO.reply { [self] in
+                switch staged {
+                case .failure(let error): finishChange(.failure(error), completion)
+                case .success(let file):
+                    review { [self] approved in
+                        let result = Result {
+                            guard approved else {
+                                writer.async { file.cancel() }
+                                throw CocoaError(.userCancelled)
+                            }
+                            try file.publish()
+                            writer.async { [disk] in
+                                disk.discard(ids)
+                                disk.maintain(windows)
+                            }
+                        }
+                        finishChange(result, completion)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -169,7 +234,12 @@ private final class WorkspaceTransactions: @unchecked Sendable {
     private var lock: Int32?
     private var pendingReconciliation: Set<UUID>?
     private(set) var readOnlyReason: Error?
-    private(set) var maintenanceError: Error?
+    // Reporting a completed save must not wait for unrelated queued disk I/O.
+    private let cleanupIssue = OSAllocatedUnfairLock<Error?>(initialState: nil)
+    private(set) var maintenanceError: Error? {
+        get { cleanupIssue.withLock { $0 } }
+        set { cleanupIssue.withLock { $0 = newValue } }
+    }
     private(set) var retired = Set<UUID>()
     var canSave: Bool { lock != nil && readOnlyReason == nil }
 
@@ -220,7 +290,7 @@ private final class WorkspaceTransactions: @unchecked Sendable {
 
     /// A committed layout stays committed if cleanup fails. Keep candidates
     /// for the next checkpoint and report cleanup separately to the user.
-    private func maintain(_ windows: [WindowState], reconcile: Bool = false) {
+    func maintain(_ windows: [WindowState], reconcile: Bool = false) {
         do {
             if reconcile {
                 pendingReconciliation = Set(windows.flatMap { $0.workspaces.map(\.id) })
@@ -231,6 +301,11 @@ private final class WorkspaceTransactions: @unchecked Sendable {
             retired.removeAll()
             maintenanceError = nil
         } catch { maintenanceError = error }
+    }
+
+    func stageLayout(_ windows: [WindowState]) throws -> WorkspaceStore.StagedWrite {
+        try prepare()
+        return try store.stageLayout(windows)
     }
 
     func save(_ windows: [WindowState]) throws {
@@ -274,6 +349,17 @@ private final class WorkspaceTransactions: @unchecked Sendable {
         try store.validate(active + closed.filter { $0.id != id })
         try store.save(next)
         maintain(next, reconcile: true)
+    }
+
+    // Exercise the actual atomic replacement before stopping an archived job.
+    // Keep the entry intact until the user-approved removal has succeeded.
+    func checkDeletion(_ id: UUID, keeping windows: [WindowState]) throws {
+        let saved = try store.loadClosed()
+        guard saved.contains(where: { $0.id == id }),
+              !windows.contains(where: { $0.workspaces.contains { $0.id == id } }) else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        try store.saveClosed(saved)
     }
 
     func delete(_ id: UUID, keeping windows: [WindowState]) throws {

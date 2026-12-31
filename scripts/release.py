@@ -32,6 +32,13 @@ def notes(tag):
     return [str(path) for path in files]
 
 
+def precedence(tag):
+    # Only the project's validated alpha.N, beta.N, rc.N and stable forms.
+    version, _, suffix = tag[1:].partition("-")
+    stage, _, number = suffix.partition(".")
+    return (*map(int, version.split(".")), ("alpha", "beta", "rc", "").index(stage), int(number or 0))
+
+
 def prepare(tag, dry_run):
     paths = notes(tag) + ["CHANGELOG.md", "docs/zh-CN/CHANGELOG.md",
                           "docs/releases/README.md", "docs/releases/README.zh-CN.md"]
@@ -40,9 +47,13 @@ def prepare(tag, dry_run):
     changed = set(git("ls-files", "-m", "-o", "--exclude-standard").splitlines())
     require(changed <= set(paths), f"Unrelated changes: {sorted(changed - set(paths))}")
     require(not git("tag", "--list", tag), f"Local tag already exists: {tag}")
-    remote = git("ls-remote", "--refs", "origin", "refs/heads/main", f"refs/tags/{tag}")
-    require(remote == git("rev-parse", "HEAD") + "\trefs/heads/main",
-            "Sync main with origin and check that the tag is unused.")
+    remote = git("ls-remote", "--refs", "origin", "refs/heads/main", "refs/tags/v*")
+    refs = {ref: sha for sha, ref in (line.split("\t") for line in remote.splitlines())}
+    require(refs.get("refs/heads/main") == git("rev-parse", "HEAD"), "Sync main with origin.")
+    tags = (ref.removeprefix("refs/tags/") for ref in refs)
+    latest = max((t for t in tags if re.fullmatch(TAG, t)), key=precedence, default=None)
+    require(not latest or precedence(tag) > precedence(latest),
+            f"Release {tag} must be newer than remote tag {latest}.")
     raw = INFO.read_bytes()
     info = plistlib.loads(raw)
     version = tag[1:].partition("-")[0]

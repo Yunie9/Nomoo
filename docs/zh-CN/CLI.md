@@ -6,12 +6,15 @@
 
 在 Nomoo 里打开一个终端即可使用 `nomoo`。如果 Shell 启动文件重置了 `PATH`，可以运行 `"$NOMOO_CLI_PATH" help`。从外部应用调用时，使用 `Nomoo.app/Contents/Helpers/nomoo`。控制窗口和会话需要先启动 Nomoo。
 
-**双版本并行运行。** 随包 CLI 默认连接自己所属的应用，单独用 SwiftPM 构建的 CLI 默认连接 Nomoo Dev。在 Nomoo 终端内，用 `"$NOMOO_CLI_PATH"` 操作该终端所属的实例。若 CLI 与终端分别属于开发版和正式版，CLI 会拒绝继承的连接，也不会转连另一个版本。
+**双版本并行运行。** 随包的 `nomoo` 默认连接所属应用，拒绝继承另一版本的连接。单独用 SwiftPM 构建的 CLI 默认连接 Nomoo Dev。使用 `"$NOMOO_CLI_PATH"` 可访问当前终端所属的实例。
 
-在正式版终端中检查 Nomoo Dev 时，可在仓库根目录执行下面的命令。仅本次调用使用干净的环境，不携带当前标签页的上下文。
+**Nomoo Dev** 的侧栏顶部显示 `DEV`。开发版额外提供 `nomoo-dev` 命令，在开发版内保留当前标签页上下文。从正式版终端调用时，它会丢弃正式版连接和标签页 ID，连接开发版主实例。此时请显式指定开发版目标 ID，不能沿用正式版的 `self`。请先启动开发版。
+
+在项目根目录可通过下面的固定路径调用。如果希望在其他终端直接输入 `nomoo-dev`，可选用第二条命令，在 PATH 中已有的目录建立链接。示例假设 `~/.local/bin` 已存在，不覆盖同名文件。
 
 ```sh
-env -i HOME="$HOME" PATH=/usr/bin:/bin .build/releases/Nomoo-latest-dev/Nomoo.app/Contents/Helpers/nomoo capabilities --json
+.build/releases/Nomoo-latest-dev/Nomoo.app/Contents/Helpers/nomoo-dev capabilities --json
+ln -s "$PWD/.build/releases/Nomoo-latest-dev/Nomoo.app/Contents/Helpers/nomoo-dev" "$HOME/.local/bin/nomoo-dev"
 ```
 
 以下示例使用 `--api 2`，该选项放在命令名之前。脚本建议始终写明版本，尤其是 `workspace list`、`desk new` 和 `file open` 等[保留旧行为的命令](#兼容旧脚本)。
@@ -161,6 +164,8 @@ JSON
 
 `workspace close [ID] [--dry-run]` 归档工作区。原窗口仍保留运行会话时可以接回。从磁盘恢复会启动新的 Shell。`workspace history` 返回历史项，其中 `inMemory` 表示原窗口仍持有工作区，`running` 表示至少有一个存活的终端会话。
 
+归档期间，对目标工作区执行终端命令或更改同一窗口的布局可能返回 `BUSY`。Nomoo 在后台写入归档布局，完成后再自动保存其他窗口的修改。请等归档命令返回后再关闭、删除或重新打开其他工作区。其他工作区的已有终端仍可读取输出、发送输入。提交布局前，Nomoo 会检查客户端连接和请求时限。如果在检查之后才超时，归档仍可能成功。
+
 ```sh
 nomoo --api 2 workspace history --json
 nomoo --api 2 workspace reopen "$workspace" --focus --json
@@ -169,6 +174,8 @@ nomoo --api 2 workspace reopen "$workspace" --focus --json
 `$workspace` 必须取自历史项的完整 ID。省略 `--focus` 默认后台恢复，返回值 `reusedSessions` 表示是否复用会话。只读存储仍可查询历史，归档、重开和删除会返回 `BUSY`。归档或恢复后未收到回复时，先核对活动列表和历史，避免重复执行。
 
 **以下操作会结束会话或永久删除历史。** `tab close`、`pane close`、`desk close` 关闭对应内容。最后一个标签关闭后空工作台也会删除，工作区清空后会一并移除，不进入归档。`workspace delete ID` 仅接受已归档工作区的完整 ID。
+
+重开和删除工作区时，Nomoo 在后台写入布局。请等待重开命令返回或删除操作结束，再执行下一次归档操作。停止已归档工作区的任务前，Nomoo 会检查活动布局和归档文件能否写入。如果任务停止后才发生写入故障，归档可能仍然保留，已停止的任务需要手动重启。
 
 先用完整目标 ID 预览。核对 `tabIds`、`sessionIds`、`foreground`、`dirtyTabIds`、`removesDesk` 和 `removesWorkspace`，保存未提交的编辑。
 

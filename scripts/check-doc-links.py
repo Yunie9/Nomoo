@@ -1,4 +1,5 @@
 """Check local paths in Nomoo Markdown files without fetching remote resources."""
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
@@ -32,7 +33,7 @@ def project_files():
             yield Path(folder, name)
 
 
-def links(path):
+def prose(path):
     fence = None
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if fence:
@@ -43,12 +44,38 @@ def links(path):
         if marker:
             fence = marker[1]
             continue
+        yield number, line
+
+
+@lru_cache(maxsize=None)
+def anchors(path):
+    # Project docs use ATX headings and occasional explicit HTML anchors.
+    names = set()
+    for _, line in prose(path):
+        names.update(re.findall(r"""<a\s+(?:id|name)=["']([^"']+)""", line))
+        heading = re.match(r"^ {0,3}#{1,6}\s+(.+)", line)
+        if heading:
+            title = re.sub(r"\[([^]]+)\]\([^)]+\)", r"\1", heading[1].strip())
+            slug = re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
+            name = slug
+            suffix = 0
+            while name in names:
+                suffix += 1
+                name = f"{slug}-{suffix}"
+            names.add(name)
+    return names
+
+
+def links(path):
+    for number, line in prose(path):
         for match in LINKS.finditer(re.sub(r"(`+).*?\1", "", line)):
-            url = urlsplit(match[1] or match[2])
-            if url.scheme or url.netloc or not url.path:
+            link = match[1] or match[2]
+            url = urlsplit(link)
+            if url.scheme or url.netloc or not (url.path or url.fragment):
                 continue
             base = ROOT if url.path.startswith("/") else path.parent
-            yield number, url.path, (base / unquote(url.path.lstrip("/"))).resolve()
+            target = base / unquote(url.path.lstrip("/")) if url.path else path
+            yield number, link, target.resolve(), unquote(url.fragment)
 
 
 failed = False
@@ -59,10 +86,13 @@ for document in sorted(files):
     # Verbatim third-party licenses can refer to their upstream trees.
     if document.suffix != ".md" or (document.parts[0] == "third-party" and "LICENSE" in document.name):
         continue
-    for line, link, target in links(document):
+    for line, link, target, fragment in links(document):
         count += 1
         if not target.is_relative_to(ROOT) or target.relative_to(ROOT) not in available:
             print(f"{document}:{line}: missing, ignored or out-of-tree link {link}", file=sys.stderr)
+            failed = True
+        elif fragment and target.suffix == ".md" and target.is_file() and fragment not in anchors(target):
+            print(f"{document}:{line}: missing heading or anchor {link}", file=sys.stderr)
             failed = True
 if failed:
     sys.exit(1)

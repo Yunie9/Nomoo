@@ -37,6 +37,7 @@ jobs:
       reused: ${{ steps.reuse.outputs.verified }}
       tag_object: ${{ steps.ref.outputs.tag_object }}
       binary: ${{ steps.ref.outputs.binary }}
+      signing: ${{ steps.ref.outputs.signing }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,6 +47,7 @@ jobs:
         env:
           NOMOO_MAIN_REF: refs/remotes/origin/main
           BINARY: ${{ vars.NOMOO_RELEASE_BINARY }}
+          SIGNING: ${{ vars.NOMOO_RELEASE_SIGNING || 'adhoc' }}
         run: |
           set -euo pipefail
           commit=$(sh scripts/ci-tag.sh "$TAG")
@@ -58,10 +60,16 @@ jobs:
           test "$commit" = "$(git rev-parse HEAD)"
           tag_object=$(git rev-parse --verify "refs/tags/$TAG")
           python3 -I scripts/release.py "$TAG" --check-notes
-          case "$BINARY" in true|false|'') ;; *) exit 1 ;; esac
+          case "$SIGNING" in adhoc|developer-id) ;; *) exit 1 ;; esac
+          case "$BINARY" in
+            true|false) ;;
+            '') if [[ "$TAG" == *-* ]]; then BINARY=false; else BINARY=true; fi ;;
+            *) exit 1 ;;
+          esac
+          echo "signing=$SIGNING" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "tag_object=$tag_object" >> "$GITHUB_OUTPUT"
-          echo "binary=${BINARY:-false}" >> "$GITHUB_OUTPUT"
+          echo "binary=$BINARY" >> "$GITHUB_OUTPUT"
       - name: Require successful main CI for the tagged commit
         if: github.event_name == 'workflow_dispatch'
         id: reuse
@@ -96,7 +104,9 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   sign:
-    name: Build, sign and notarize
+    name: Build and sign release
+    env:
+      NOMOO_RELEASE_SIGNING: ${{ needs.verify.outputs.signing }}
     needs: [verify, ci]
     if: needs.verify.outputs.binary == 'true'
     environment: release
@@ -122,7 +132,11 @@ jobs:
         run: |
           current=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)
           test "$current" = "$TAG_OBJECT"
+      - name: Sign app and CLI ad hoc
+        if: needs.verify.outputs.signing == 'adhoc'
+        run: sh scripts/finish-package.sh "$NOMOO_RELEASE_STAGE" release
       - name: Create the notarized archive
+        if: needs.verify.outputs.signing == 'developer-id'
         env:
           NOMOO_PROJECT_URL: ${{ github.server_url }}/${{ github.repository }}
           NOMOO_SIGN_IDENTITY: ${{ vars.NOMOO_SIGN_IDENTITY }}
@@ -135,9 +149,12 @@ jobs:
       - name: Collect verified assets
         id: assets
         run: sh scripts/ci-assets.sh release
+      - name: Prepare Homebrew Cask for review
+        if: github.repository == 'Yunie9/Nomoo' && !contains(env.TAG, '-')
+        run: python3 -I scripts/homebrew-cask.py "$RUNNER_TEMP/artifacts" > "$RUNNER_TEMP/artifacts/nomoo.rb"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: notarized
+          name: release-assets
           path: ${{ runner.temp }}/artifacts/
           if-no-files-found: error
           retention-days: 7
@@ -158,9 +175,9 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.sign.result == 'success'
         with:
-          name: notarized
+          name: release-assets
           path: dist
-      - name: Verify the notarized assets
+      - name: Verify the release assets
         if: needs.sign.result == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -168,6 +185,7 @@ jobs:
           TAG_OBJECT: ${{ needs.verify.outputs.tag_object }}
           ARCHIVE: ${{ needs.sign.outputs.archive }}
           DIGEST: ${{ needs.sign.outputs.digest }}
+          SIGNING: ${{ needs.verify.outputs.signing }}
         shell: bash
         run: |
           set -euo pipefail
@@ -179,6 +197,7 @@ jobs:
           version=${TAG#v}
           grep -Fx "nomoo.version=${version%%-*}" BuildInfo.txt
           grep -Fx "nomoo.source.head=$EXPECTED" BuildInfo.txt
+          grep -Fx "nomoo.signing=$SIGNING" BuildInfo.txt
           grep -Fx 'nomoo.channel=release' BuildInfo.txt
           grep -Fx 'nomoo.bundle_id=dev.nomoo.app' BuildInfo.txt
       - name: Create a release once

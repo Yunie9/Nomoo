@@ -29,6 +29,8 @@ reject() {
 python3 -I scripts/verify-package.py "$work/$zip"
 helper="$work/Nomoo.app/Contents/Helpers/nomoo"
 "$helper" --help > /dev/null
+test "$(readlink "$helper-dev")" = nomoo
+test "$("$helper-dev" --version)" = "$("$helper" --version)"
 test "$("$helper" --version)" = "$(plutil -extract CFBundleShortVersionString raw Sources/Info.plist)"
 printf 'bad digest\n' > "$work/$zip.sha256"
 reject 'ZIP checksum' python3 -I scripts/verify-package.py "$work/$zip"

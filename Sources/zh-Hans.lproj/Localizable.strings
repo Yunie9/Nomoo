@@ -512,6 +512,7 @@
 "Collapse Desk" = "收起工作台";
 "Show or Hide Regular Tabs" = "显示或隐藏普通标签页";
 "Show Regular Tabs" = "显示普通标签页";
+"Pane Actions" = "分屏操作";
 "Desk Actions" = "工作台操作";
 "Hide Regular Tabs" = "隐藏普通标签页";
 "Each Desk keeps its last focused tab, tabs with a status, and tabs with unread notifications visible." = "每个工作台保留上次聚焦、有状态或有未读通知的标签页，其余为普通标签页。";
@@ -639,9 +640,14 @@
 "Find in the terminal" = "在终端中查找";
 "Search the active terminal’s output. Press Esc to return to the prompt." = "在当前终端的输出中查找内容。按 Esc 返回终端。";
 "Open files and links" = "打开文件和链接";
+"Command-click a path to open it in the external app. Add Shift to open it in Nomoo. In Files, select to preview and press Return to open." = "按住 ⌘ 点击路径可用外部应用打开，同时按住 ⇧ 可在 Nomoo 中打开。在文件面板中，选中即可预览，按回车打开。";
 "Command-click a path to open it in Nomoo. Add Shift for the external app. In Files, select to preview and press Return to open." = "按住 ⌘ 点击路径可在 Nomoo 中打开，同时按住 ⇧ 可用外部应用打开。在文件面板中，选中即可预览，按回车打开。";
 "Close and restore" = "关闭与恢复";
-"Closing a tab ends its session. Close a Workspace to keep its layout and reopen it from Workspace History. Running processes do not resume." = "关闭标签页会结束对应会话。关闭工作区会保留布局，可从工作区历史中重新打开。运行中的进程不会自动恢复。";
+"CLI and notifications" = "命令行与通知";
+"Run nomoo help in a Nomoo terminal. Run nomoo help notify to see how to send a notification from a script. Open Activity to review them or jump to the next unread tab." = "在 Nomoo 终端运行 nomoo help 查看命令。运行 nomoo help notify 查看如何从脚本发送通知。在“活动”中查看通知，或直接跳到下一个有未读通知的标签页。";
+"Local privacy" = "本机隐私";
+"By default, programs under your macOS account can read and control terminals via the CLI. Nomoo saves recent output as plain text on archive or quit. In Settings → General → Privacy, turn off either feature or clear saved output. Shell command history is separate." = "默认情况下，同一 macOS 账户下的程序可通过 CLI 读取和控制终端。归档或退出时，Nomoo 会以明文保存近期输出。在“设置 → 通用 → 隐私”中可分别关闭这两项功能或清除已保存的输出。Shell 命令历史单独保留。";
+"Closing a terminal tab ends its session. Close the whole Workspace to archive it. Its terminals keep running while the original window stays open. After quitting Nomoo, restored tabs start fresh shells." = "关闭终端标签页会结束会话。关闭整个工作区可将其归档，只要原窗口仍开着，终端就会继续运行。退出 Nomoo 后再恢复时，终端会启动新的 Shell。";
 "Installed version %@ (%@). Compare it with the latest release and install updates manually." = "当前版本为 %@ (%@)。请在发布页面核对最新版本，手动下载并安装更新。";
 "Include the steps to reproduce and what you expected. Copy Diagnostics includes only build and system versions and CPU architecture. Nothing is sent automatically." = "请附上复现步骤和预期结果。「复制诊断信息」仅包含构建信息、系统版本和处理器架构。Nomoo 不会自动发送任何信息。";
 "This build has no project link. Contact the person who supplied it for updates or feedback." = "此构建未设置项目链接。请联系提供此版本的人员获取更新或反馈问题。";

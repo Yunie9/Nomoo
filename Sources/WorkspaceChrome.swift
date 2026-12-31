@@ -442,7 +442,10 @@ class SidebarCell: NSTableCellView {
 final class HeaderHoverArea: NSView {
     private let fade = HoverFade()
     var controls: [NSView] = [] {
-        didSet { show(false) }
+        didSet {
+            // A pane can switch controls while their hover animation is in flight.
+            fade.set(false, views: oldValue + controls, animated: false)
+        }
     }
 
     override init(frame: NSRect) {
@@ -489,6 +492,15 @@ final class SidebarDragArea: NSView {
     }
 }
 
+extension NSWindow {
+    // Both the single Tab strip and top split panes share this title-bar space.
+    var tabHeaderLeadingInset: CGFloat {
+        if styleMask.contains(.fullScreen) { return 0 }
+        guard let zoom = standardWindowButton(.zoomButton), zoom.window === self else { return 76 }
+        return max(76, ceil(zoom.convert(zoom.bounds, to: nil).maxX) + 4)
+    }
+}
+
 final class WorkspaceContentView: NSView {
     let settings = NSButton()
     let history = NSButton()
@@ -527,6 +539,17 @@ final class WorkspaceContentView: NSView {
         activityKey.isHidden = keyWidth == 0 || activity.fittingSize.width + keyWidth + 4 > activity.frame.width
         activityKey.frame = NSRect(x:end-keyWidth,y:8,width:keyWidth,height:22)
     }
+    // Keep the existing drag and double-click target across the entire label.
+    private let developmentLabel: NSTextField? = {
+        guard NomooProfile.current == .development else { return nil }
+        let label = NSTextField(labelWithString: "DEV")
+        label.font = .monospacedSystemFont(ofSize: 10, weight: .semibold)
+        label.textColor = .secondaryLabelColor
+        label.alignment = .center
+        label.identifier = NSUserInterfaceItemIdentifier("developmentLabel")
+        label.setAccessibilityLabel(NomooProfile.current.name)
+        return label
+    }()
     private let dragArea = SidebarDragArea(frame: .zero)
     private let sidebarHover = HeaderHoverArea(frame: .zero)
     private let hover = HeaderHoverArea(frame: .zero)
@@ -617,6 +640,7 @@ final class WorkspaceContentView: NSView {
         addSubview(sidebar)
         addSubview(tabs)
         addSubview(terminalArea)
+        if let developmentLabel { addSubview(developmentLabel) }
         addSubview(dragArea)
         installControls(buttons.prefix(2))
         installControls(buttons.dropFirst(2))
@@ -638,16 +662,25 @@ final class WorkspaceContentView: NSView {
         sidebar.frame = NSRect(x: 0, y: 38, width: sidebarWidth, height: max(0, bounds.height - tabsHeight - 38))
         divider.isHidden = sidebar.isHidden
         divider.frame = NSRect(x: sidebarWidth - 4, y: 0, width: 8, height: bounds.height)
-        let left = max(180, sidebarWidth)
+        let left = sidebar.isHidden ? (window?.tabHeaderLeadingInset ?? 76) : sidebarWidth
         let y = bounds.height - tabsHeight / 2
         layer?.cornerRadius = window?.styleMask.contains(.fullScreen) == true ? 0 : 16
-        sidebarHover.frame = NSRect(x: 0, y: bounds.height - tabsHeight, width: left, height: tabsHeight)
+        sidebarHover.isHidden = sidebar.isHidden
+        dragArea.isHidden = sidebar.isHidden
+        if sidebar.isHidden { controlGroups[0].isHidden = true }
+        sidebarHover.frame = NSRect(x: 0, y: bounds.height - tabsHeight, width: sidebarWidth, height: tabsHeight)
         dragArea.frame = sidebarHover.frame
         hover.isHidden = tabs.isHidden
         if tabs.isHidden { controlGroups[1].isHidden = true }
         hover.frame = NSRect(x: left, y: bounds.height - tabsHeight, width: max(0, bounds.width - left), height: tabsHeight)
         let rightWidth: CGFloat = 94
-        controlGroups[0].frame = NSRect(x: left - 72, y: y - 14, width: 64, height: 28)
+        controlGroups[0].frame = NSRect(x: sidebarWidth - 72, y: y - 14, width: 64, height: 28)
+        if let developmentLabel {
+            developmentLabel.isHidden = sidebar.isHidden
+            let start: CGFloat = 80
+            developmentLabel.frame = NSRect(x: start, y: floor(y - 7),
+                width: max(0, controlGroups[0].frame.minX - start), height: 14)
+        }
         controlGroups[1].frame = NSRect(x: bounds.width - rightWidth - 8, y: y - 14, width: rightWidth, height: 28)
         tabs.frame = NSRect(x: left + 6, y: y - 12,
                             width: max(0, bounds.width - left - rightWidth - 20), height: 24)

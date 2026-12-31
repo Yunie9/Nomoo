@@ -26,7 +26,7 @@
 - 「设置 → 外观」（Settings → Appearance）统一控制配色。[`settings.jsonc`](CONFIGURATION.md#数据目录) 的 `appearance.colorMode` 支持 `dark` 深色（Dark，默认）、`light` 浅色（Light）和 `system` 跟随系统（Follow System）。主窗口、辅助窗口、终端、Monaco、Markdown 和 HTML 预览应同步响应。
 - macOS 开启「降低透明度」（Reduce Transparency）或「增强对比度」（Increase Contrast）时，使用不透明背景，停用壁纸、模糊和染色。通过 `WindowGlass.display` 统一处理，保留用户的玻璃配置。文字、图标和选中态使用语义色，避免假设背景始终为深色。
 - 每个窗口一层连续背景，覆盖标题栏、四角和内容。主窗口沿用 WorkspaceContentView 的 WindowGlass。辅助窗口设置好最终 contentView 后调用一次 `WindowGlass.install(in:)`。刷新列表、切换页面时只替换业务内容，保留背景。
-- 自绘窗口使用 `.fullSizeContentView`，标题栏透明、无额外横线。背景铺满 bounds，普通正文对齐 `safeAreaLayoutGuide`。仅有意合并顶栏的工具区可进入标题区，必须避开红绿灯。主窗口保持侧栏顶部空白区拖窗，Tab 拖动用于布局。
+- 自绘窗口使用 `.fullSizeContentView`，标题栏透明、无额外横线。背景铺满 bounds，普通正文对齐 `safeAreaLayoutGuide`。仅有意合并顶栏的工具区可进入标题区，必须避开红绿灯。主窗口保持侧栏顶部空白区拖窗，Tab 拖动用于布局。收起侧栏时同时隐藏顶部按钮、悬浮响应区和拖窗区域。单栏与分屏的标签栏仅为窗口控制按钮留出空间。
 - 窗口透明度、窗口模糊、背景图、图片透明度、图片模糊和染色统一响应设置预览与配置重载。无背景图时仍支持独立窗口透明度和模糊。禁止另设页面主题、硬编码壁纸、整页纯色遮罩以及每行、每个 Tab 各自模糊。
 - 表格、滚动容器、文本宿主和 WebView 默认透出共用背景。使用细分隔线、留白和低透明度高亮区分层级。系统输入框、按钮、原生焦点环可保留控件自身材质。遵循系统辅助功能设置，优先保证对比度与键盘可见性。
 - 窗口只在需要时创建，复用已解码的背景图。关闭后释放短期视图、搜索任务和观察关系。状态更新不创建终端或 WebView，调色不重启会话、不重置滚动位置。

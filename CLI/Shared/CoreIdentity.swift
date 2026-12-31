@@ -39,7 +39,7 @@ public struct TerminalContext: Sendable {
     let session = UUID()
     var rootDirectory: URL?
 
-    static func clearInheritedEnvironment() {
+    public static func clearInheritedEnvironment() {
         let env = ProcessInfo.processInfo.environment
         if let cli = env["NOMOO_CLI_PATH"], cli.hasSuffix(".app/Contents/Helpers/nomoo"),
            let path = env["PATH"] {

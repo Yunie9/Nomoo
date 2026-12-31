@@ -150,11 +150,31 @@ private enum MonacoLifecycleSmoke {
         try check(a.draft.contains("中文"), "eviction lost the draft")
         a.setPresented(true)
         try await waitFor("!!\(left) && \(left).getValue().includes('中文')")
+        // Simulate WebKit notifying the host after the last edit was acknowledged.
+        let acknowledged = await drain()
+        try check(acknowledged, "draft not acknowledged before restart")
+        let expected = a.draft
+        if let view = host.web { host.webViewWebContentProcessDidTerminate(view) }
+        try await waitFor("!!globalThis.nomoo && !!\(left)")
+        let restored = try await host.web?.evaluateJavaScript("\(left).getValue()") as? String
+        try check(restored == expected && a.dirty, "restart lost acknowledged edits")
+        print("PASS WebKit termination callback restores dirty model")
         if CommandLine.arguments.contains("--idle") {
+            // Reject only the first idle acknowledgement, as during a transient bridge failure.
+            _ = try await host.web?.evaluateJavaScript("""
+                const handler = window.webkit.messageHandlers.code, original = handler.postMessage.bind(handler)
+                handler.postMessage = data => {
+                    if (data.id) return original(data)
+                    handler.postMessage = original
+                    return Promise.reject(Error("temporary failure"))
+                }
+                true
+                """)
+            let idleReleased = { [weak view = host.web] in view == nil }
             a.setPresented(false)
             try await waitFor("!\(left)")
-            for _ in 0..<500 where !released() { try await Task.sleep(for: .milliseconds(50)) }
-            try check(released() && host.web == nil, "idle timer did not release WKWebView")
+            for _ in 0..<500 where !idleReleased() { try await Task.sleep(for: .milliseconds(50)) }
+            try check(idleReleased() && host.web == nil, "idle timer did not release WKWebView")
             a.setPresented(true)
             try await waitFor("!!globalThis.nomoo && !!\(left) && \(left).getValue().includes('中文')")
             print("PASS 20 s idle release and reload with dirty draft")

@@ -24,6 +24,42 @@ private enum WorkspaceStoreSmoke {
         try check(done(), "missing background save completion")
     }
 
+    private static func transaction(_ start: (@escaping WorkspacePersistence.Completion) -> Void) throws {
+        var result: Result<Void, Error>?
+        start { result = $0 }
+        try waitForSave { result != nil }
+        try result?.get()
+    }
+
+    private static func stagedRemoval(in root: URL) throws {
+        let store = WorkspaceStore(url: root.appendingPathComponent("removal.json"))
+        let persistence = WorkspacePersistence(store: store)
+        _ = try persistence.open()
+        let window = WindowState(workspace: WorkspaceState(directory: root))
+        let id = window.workspaces[0].desks[0].focus
+        try store.save([window])
+        try store.saveHistory("keep until committed", id: id)
+        var approve: ((Bool) -> Void)?
+        var outcome: Result<Void, Error>?
+        persistence.remove(from: [], retiring: [id], review: { approve = $0 }) { outcome = $0 }
+        try check(approve == nil && persistence.committingLayout, "staging blocked the main thread")
+        try waitForSave { approve != nil }
+        try check(try store.load().first?.id == window.id && outcome == nil, "layout changed before review")
+        var saved = false
+        persistence.autosave(snapshot: { [window] }) { saved = (try? $0.get()) != nil }
+        approve?(false)
+        try check(outcome != nil && !persistence.committingLayout, "cancel did not release the writer")
+        try expectFailure("rejected removal committed") { try outcome?.get() }
+        try waitForSave { saved }
+        try check(try store.load().first?.id == window.id && store.history(id) != nil, "cancel lost layout or history")
+        try transaction { persistence.remove(from: [], retiring: [id], review: { $0(true) }, completion: $0) }
+        try waitForSave { store.history(id) == nil }
+        try check(try store.load().isEmpty, "approved removal not published")
+        let files = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        try check(!files.contains { $0.hasPrefix(".nomoo-layout-") }, "staging file leaked")
+        print("PASS staged removal, delayed rejection, autosave recovery and retirement after commit")
+    }
+
     private static func autosaves(in root: URL) throws {
         let store = WorkspaceStore(url: root.appendingPathComponent("autosave.json"))
         let persistence = WorkspacePersistence(store: store)
@@ -61,13 +97,32 @@ private enum WorkspaceStoreSmoke {
         try check(try store.load()[0].workspaces[0].name == "version-39", "newest change lost")
         try check(store.history(retired) == nil, "retirement lost during pending write")
 
-        // A synchronous archive must win over both queued work and late callbacks.
+        // An archive must win over both queued work and late callbacks.
         var stale = false
         persistence.autosave(snapshot: { [state] }) { _ in stale = true }
         persistence.autosave(snapshot: { stale = true; return [] }) { _ in stale = true }
         var next = state
         let removed = next.removeWorkspace(at: 0)
-        try persistence.archive([state], replacing: next, workspace: removed)
+        var applied = false
+        var second = WindowState(workspace: WorkspaceState(directory: root))
+        var archiveResult: Result<Void, Error>?
+        persistence.archive([state, second], replacing: next, workspace: removed) {
+            archiveResult = $0
+            applied = true
+        }
+        try check(persistence.committingLayout && !applied, "archive blocked the main actor")
+        try expectFailure("competing commit overwrote archive") { try transaction { persistence.checkpoint([state], completion: $0) } }
+        result = nil
+        persistence.autosave(snapshot: {
+            if !applied { stale = true }
+            return [next, second]
+        }) { result = $0 }
+        second.workspaces[0].name = "edited during archive"
+        try waitForSave { result != nil }
+        try archiveResult?.get()
+        try result?.get()
+        try check(applied && !persistence.committingLayout, "archive never applied")
+        try check(try store.load().last?.workspaces.first?.name == "edited during archive", "lost concurrent edit")
         // Drain earlier callbacks by submitting a later, deliberately invalid layout.
         result = nil
         persistence.autosave(snapshot: { [next, next] }) { result = $0 }
@@ -88,16 +143,16 @@ private enum WorkspaceStoreSmoke {
         let persistence = WorkspacePersistence(store: store)
         _ = try persistence.open()
         try check(persistence.maintenanceError != nil, "missing archive recovery warning")
-        try expectFailure("saved over unresolved archive") { try persistence.save([]) }
+        try expectFailure("saved over unresolved archive") { try transaction { persistence.checkpoint([], completion: $0) } }
         try check(try Data(contentsOf: archive) == damaged, "damaged archive overwritten")
 
         // A missing layout is valid on first run, but not between recovery attempts.
         try store.saveClosed(active.workspaces)
         try FileManager.default.removeItem(at: store.url)
-        try expectFailure("lost active authority during reconciliation") { try persistence.save([]) }
+        try expectFailure("lost active authority during reconciliation") { try transaction { persistence.checkpoint([], completion: $0) } }
         try check(try store.loadClosed().first?.id == active.selectedWorkspace, "last copy removed")
         try store.save([active])
-        try persistence.save([])
+        try transaction { persistence.checkpoint([], completion: $0) }
         try check(try store.loadClosed().isEmpty && store.load().isEmpty, "old archive resurrected")
         try check(persistence.maintenanceError == nil, "cleanup never recovered")
 
@@ -119,7 +174,7 @@ private enum WorkspaceStoreSmoke {
         state.workspaces[0].name = "quit snapshot"
         var saved: Result<Void, Error>?
         let id = state.workspaces[0].desks[0].focus
-        persistence.prepareForQuit([state], archives: [archive]) { result in
+        persistence.checkpoint([state], archives: [archive]) { result in
             if case .failure = result { saved = result; return }
             persistence.writeHistory(.plain("last line"), id: id, fallback: { nil }) { saved = $0 }
         }
@@ -155,6 +210,20 @@ private enum WorkspaceStoreSmoke {
             try check(store.history(id) == (readable ? color : "plain fallback"), "invalid VT output")
             try check(!FileManager.default.fileExists(atPath: directory.path), "leaked VT export")
         }
+        // A failed export and unavailable fallback must not acknowledge a save.
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        try Data([0xff]).write(to: screen)
+        saved = nil
+        persistence.writeHistory(.vt(screen), id: id, fallback: { nil }) { saved = $0 }
+        try waitForSave { saved != nil }
+        try expectFailure("lost export reported as saved") { try saved?.get() }
+        try check(store.history(id) == "plain fallback", "failed capture replaced previous history")
+        try check(!FileManager.default.fileExists(atPath: directory.path), "failed capture leaked VT export")
+        saved = nil
+        persistence.writeHistory(.plain("retry"), id: id, fallback: { nil }) { saved = $0 }
+        try waitForSave { saved != nil }
+        try saved?.get()
+        try check(store.history(id) == "retry", "history retry failed")
     }
 
     private static func interruptedWrites(in root: URL) throws {
@@ -226,7 +295,7 @@ private enum WorkspaceStoreSmoke {
         let persistence = WorkspacePersistence(store: store)
         try check(try persistence.open().first?.id == live.id, "active layout not retained")
         try check(!persistence.canSave && persistence.readOnlyReason != nil, "shared histories writable")
-        try expectFailure("conflicting layout replaced") { try persistence.save([]) }
+        try expectFailure("conflicting layout replaced") { try transaction { persistence.checkpoint([], completion: $0) } }
         try check(try store.loadClosed().first?.id == archived.id, "conflicting archive lost")
     }
 
@@ -257,6 +326,7 @@ private enum WorkspaceStoreSmoke {
         try conflictingArchives(in: root)
         try interruptedCleanup(in: root)
         print("PASS interrupted writes, retries, redirected records and duplicate recovery")
+        try stagedRemoval(in: root)
         try autosaves(in: root)
         try quitWrites(in: root)
         let store = WorkspaceStore(url: root.appendingPathComponent("state.json"))
@@ -298,12 +368,12 @@ private enum WorkspaceStoreSmoke {
         let second = WorkspacePersistence(store: store)
         _ = try second.open()
         try check(!second.canSave, "second instance owns the write lock")
-        try expectFailure("read-only write succeeded") { try second.save([]) }
-        try expectFailure("read-only deletion succeeded") { try second.delete(archived.id, keeping: loaded) }
+        try expectFailure("read-only write succeeded") { try transaction { second.checkpoint([], completion: $0) } }
+        try expectFailure("read-only deletion succeeded") { try transaction { second.delete(archived.id, keeping: loaded, completion: $0) } }
 
         func save(_ windows: [WindowState]) throws {
             persistence.discard(candidates)
-            try persistence.save(windows)
+            try transaction { persistence.checkpoint(windows, completion: $0) }
         }
         try check(try store.loadClosed().map(\.id) == [archived.id], "overlapping archive survived")
         try check(loaded.first?.workspaces.first?.name == active.name, "active workspace replaced")
@@ -357,12 +427,12 @@ private enum WorkspaceStoreSmoke {
         try fm.createDirectory(at: store.url, withIntermediateDirectories: false)
         try Data().write(to: store.url.appendingPathComponent("block"))
         try expectFailure("layout write should have failed") { try save([]) }
-        try expectFailure("archive deleted without a valid layout") { try persistence.delete(archived.id, keeping: []) }
+        try expectFailure("archive deleted without a valid layout") { try transaction { persistence.delete(archived.id, keeping: [], completion: $0) } }
         try check(try store.loadClosed().map(\.id) == [archived.id], "failed deletion changed the archive")
         try retained(activeID, activeFile)
         try fm.removeItem(at: store.url)
 
-        try persistence.save([])
+        try transaction { persistence.checkpoint([], completion: $0) }
         try check(persistence.maintenanceError == nil, "cleanup did not recover")
         try removed(activeID, activeFile)
         try retained(archivedID, archivedFile)
@@ -375,10 +445,10 @@ private enum WorkspaceStoreSmoke {
             return result
         }
         try expectFailure("overlapping history identity") {
-            try persistence.reopen(archived.id, in: [collision, restored])
+            try transaction { persistence.reopen(archived.id, in: [collision, restored], completion: $0) }
         }
         try check(try store.load().isEmpty, "history collision modified active layout")
-        try persistence.reopen(archived.id, in: [restored])
+        try transaction { persistence.reopen(archived.id, in: [restored], completion: $0) }
         try check(try store.loadClosed().isEmpty, "reopened workspace still archived")
         // A new Tab may still be inside the 300 ms debounce window. Reject the
         // final active snapshot after the archive write and verify the fallback.
@@ -393,17 +463,21 @@ private enum WorkspaceStoreSmoke {
         let closing = next.removeWorkspace(at: 0)
         var invalid = next
         invalid.selectedWorkspace = UUID()
-        try expectFailure("invalid final layout committed") {
-            try persistence.archive([latest], replacing: invalid, workspace: closing)
+        func archive(_ replacement: WindowState) throws {
+            var result: Result<Void, Error>?
+            persistence.archive([latest], replacing: replacement, workspace: closing) { result = $0 }
+            try waitForSave { result != nil }
+            try result?.get()
         }
+        try expectFailure("invalid final layout committed") { try archive(invalid) }
         try check(try store.loadClosed().isEmpty, "failed archive left a duplicate")
         let pending = try store.load()[0].workspaces[0].desks[0].layout.contents
         try check(pending.last?.id == extra.id, "interrupted archive lost a new tab")
-        try persistence.archive([latest], replacing: next, workspace: closing)
+        try archive(next)
         try check(try store.load().first?.selectedWorkspace == next.selectedWorkspace, "wrong replacement workspace")
         try retained(archivedID, archivedFile)
         try check(try store.loadClosed()[0].desks[0].layout.contents.last?.id == extra.id, "archived tab lost")
-        try persistence.delete(archived.id, keeping: [next])
+        try transaction { persistence.delete(archived.id, keeping: [next], completion: $0) }
         try removed(archivedID, archivedFile)
         try retained(unrelatedID, unrelatedFile)
         // Clearing output is distinct from destroying a tab. Keep commands and non-snapshot entries.
@@ -420,7 +494,19 @@ private enum WorkspaceStoreSmoke {
         try fm.createSymbolicLink(at: stagedLink, withDestinationURL: marker)
         try fm.createDirectory(at: directory, withIntermediateDirectories: false)
         try fm.createSymbolicLink(at: link, withDestinationURL: marker)
-        try store.clearSavedOutput()
+        try expectFailure("read-only output clearing succeeded") { try transaction(second.clearSavedOutput) }
+        try retained(unrelatedID, unrelatedFile)
+        let pendingID = UUID()
+        var written: Result<Void, Error>?
+        var cleared: Result<Void, Error>?
+        persistence.writeHistory(.plain("queued"), id: pendingID, fallback: { nil }) { written = $0 }
+        persistence.clearSavedOutput { cleared = $0 }
+        try check(cleared == nil, "output clearing completed inline")
+        try expectFailure("duplicate clear accepted") { try transaction(persistence.clearSavedOutput) }
+        try waitForSave { written != nil && cleared != nil }
+        try written?.get()
+        try cleared?.get()
+        try check(!fm.fileExists(atPath: store.historyFile(pendingID).path), "queued output survived clearing")
         try check(!fm.fileExists(atPath: staged.path), "unpublished output was not cleared")
         try check(fm.fileExists(atPath: unknown.path), "unrelated hidden file removed")
         try check(try fm.destinationOfSymbolicLink(atPath: stagedLink.path) == marker.path, "staged symlink changed")
@@ -429,6 +515,16 @@ private enum WorkspaceStoreSmoke {
         try check(try Data(contentsOf: marker) == Data("keep".utf8), "unrelated file changed")
         try check(fm.fileExists(atPath: directory.path), "unrelated directory removed")
         try check(try fm.destinationOfSymbolicLink(atPath: link.path) == marker.path, "symlink changed")
+        // A dangling redirect is a storage error, not an empty history.
+        let moved = root.appendingPathComponent("saved-history")
+        try fm.moveItem(at: folder, to: moved)
+        try fm.createSymbolicLink(at: folder, withDestinationURL: root.appendingPathComponent("missing"))
+        try expectFailure("dangling history link accepted") { try transaction(persistence.clearSavedOutput) }
+        try fm.removeItem(at: folder)
+        try fm.moveItem(at: moved, to: folder)
+        try store.saveHistory("retry", id: pendingID)
+        try transaction(persistence.clearSavedOutput)
+        try check(!fm.fileExists(atPath: store.historyFile(pendingID).path), "clear retry failed")
         print("PASS serial autosaves, workspace recovery, stable history IDs, reference-aware cleanup, failed saves and output clearing")
     }
 }

@@ -6,7 +6,10 @@
 
 | 版本 | 简体中文 | English |
 | --- | --- | --- |
+| v0.1.0 | [首个正式版](v0.1.0/zh-CN.md) | [First stable release](v0.1.0/en.md) |
 | v0.1.0-alpha.1 | [首个源码预览版](v0.1.0-alpha.1/zh-CN.md) | [First source preview](v0.1.0-alpha.1/en.md) |
+
+首个正式版为 `v0.1.0`。后续 `v0.1.x` 仅用于缺陷修复。发布脚本要求版本高于远端已有的最高有效版本标签。
 
 ## 准备版本
 
@@ -16,14 +19,14 @@
 4. 英文稿以下面这行开头，两处版本号都要替换。中文稿用 `[English](en.md)` 链接回英文稿。
 
 ```md
-[简体中文](https://github.com/Yunie9/Nomoo/blob/v0.1.0-alpha.1/docs/releases/v0.1.0-alpha.1/zh-CN.md)
+[简体中文](https://github.com/Yunie9/Nomoo/blob/v0.1.0/docs/releases/v0.1.0/zh-CN.md)
 ```
 
 ## 在仓库根目录执行
 
 ```sh
-./scripts/release.sh 0.1.0-alpha.1 --dry-run
-./scripts/release.sh 0.1.0-alpha.1
+./scripts/release.sh 0.1.0 --dry-run
+./scripts/release.sh 0.1.0
 ```
 
 第一条命令会访问 origin，检查双语说明、工作区、标签可用性并执行项目静态检查。预演不会签名、提交或推送。第二条命令更新应用版本号、递增构建号、仅提交发布相关文件、签署标签，最后将 main 和标签一起原子推送。
@@ -33,7 +36,7 @@
 | `vX.Y.Z-alpha.N`、`-beta.N`、`-rc.N` | 自动公开预发布版 |
 | `vX.Y.Z` | 创建草稿，人工审核后点击 **Publish release** |
 
-默认只发布源码。完成[签名配置](../zh-CN/RELEASING.md)后，才将仓库变量设为 `NOMOO_RELEASE_BINARY=true`。签名失败会阻止发布。签名凭据只存放在受保护的发布环境。通过仓库变量 `NOMOO_MACOS_RUNNER` 切换托管的 Apple Silicon 运行器，默认 `macos-15`，备选 `macos-26`。
+正式版草稿默认附带 Ad-hoc 签名 ZIP，预发布版默认仅提供源码。保持 `NOMOO_RELEASE_BINARY` 未设置即可沿用这两项默认值。详见[签名与 Homebrew](../zh-CN/RELEASING.md)。通过仓库变量 `NOMOO_MACOS_RUNNER` 切换托管的 Apple Silicon 运行器，默认 `macos-15`，备选 `macos-26`。
 
 ## 失败恢复
 

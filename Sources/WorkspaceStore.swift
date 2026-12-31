@@ -95,9 +95,7 @@ struct WorkspaceStore {
     func clearSavedOutput() throws {
         let directory = url.appendingPathExtension("history")
         let manager = FileManager.default
-        guard manager.fileExists(atPath: directory.path) else { return }
-        let info = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-        guard info.isDirectory == true, info.isSymbolicLink != true else { throw CocoaError(.fileWriteNoPermission) }
+        guard try exists(directory, directory: true) else { return }
         let files = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey])
         for file in files {
             // A killed writer may leave its unpublished, private staging file.
@@ -150,6 +148,30 @@ struct WorkspaceStore {
     // Layouts also contain private paths, titles and metadata. Publish the
     // permissions together with the bytes, including when replacing older 0644 files.
     private func publish(_ bytes: Data, to file: URL, prefix: String) throws {
+        try stage(bytes, to: file, prefix: prefix).publish()
+    }
+
+    struct StagedWrite: Sendable {
+        private let temporary: URL
+        private let destination: URL
+
+        fileprivate init(_ temporary: URL, to destination: URL) {
+            self.temporary = temporary
+            self.destination = destination
+        }
+
+        func publish() throws {
+            guard rename(temporary.path, destination.path) == 0 else {
+                let error = errno
+                cancel()
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(error))
+            }
+        }
+
+        func cancel() { unlink(temporary.path) }
+    }
+
+    private func stage(_ bytes: Data, to file: URL, prefix: String) throws -> StagedWrite {
         let temporary = file.deletingLastPathComponent().appendingPathComponent(prefix + UUID().uuidString)
         let fd = open(temporary.path, O_CREAT | O_EXCL | O_CLOEXEC | O_WRONLY, mode_t(0o600))
         guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
@@ -157,9 +179,7 @@ struct WorkspaceStore {
         do {
             try handle.write(contentsOf: bytes)
             try handle.close()
-            guard rename(temporary.path, file.path) == 0 else {
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-            }
+            return StagedWrite(temporary, to: file)
         } catch {
             unlink(temporary.path)
             throw error
@@ -248,7 +268,7 @@ struct WorkspaceStore {
 
     func saveClosed(_ saved: [WorkspaceState]) throws {
         try validate(saved)
-        try writeSnapshot(saved, to: closedURL)
+        try stageSnapshot(saved, to: closedURL).publish()
     }
 
     struct ConflictingArchives: Error {}
@@ -270,15 +290,19 @@ struct WorkspaceStore {
     }
 
     func save(_ windows: [WindowState]) throws {
-        try validate(windows)
-        try writeSnapshot(windows, to: url)
+        try stageLayout(windows).publish()
     }
 
-    private func writeSnapshot<T: Encodable>(_ snapshot: [T], to file: URL) throws {
+    func stageLayout(_ windows: [WindowState]) throws -> StagedWrite {
+        try validate(windows)
+        return try stageSnapshot(windows, to: url)
+    }
+
+    private func stageSnapshot<T: Encodable>(_ snapshot: [T], to file: URL) throws -> StagedWrite {
         _ = try exists(file)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
             withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try publish(JSONEncoder().encode(snapshot), to: file, prefix: ".nomoo-layout-")
+        return try stage(JSONEncoder().encode(snapshot), to: file, prefix: ".nomoo-layout-")
     }
 
     func retire(_ candidates: Set<UUID>, excluding windows: [WindowState]) throws {

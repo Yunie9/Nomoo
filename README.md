@@ -37,7 +37,9 @@ Nomoo is built with Swift, AppKit and GhosttyKit. It's free, open source and wor
 
 ## Build and run
 
-**Developer preview** · Apple Silicon · macOS 14 or later
+**Apple Silicon · macOS 14 or later**
+
+Check [Releases](https://github.com/Yunie9/Nomoo/releases) for an [app download](docs/Packaging.md#installing-nomoo). For source-only releases or development, build **Nomoo Dev** below. It uses separate settings and Workspaces.
 
 [Select full Xcode](docs/DEVELOPMENT.md#build-the-application) with Swift 6 and the Metal Toolchain. You'll also need Zig 0.17.0 and Python 3.9+. The first build downloads dependencies.
 
@@ -78,7 +80,7 @@ Press <kbd>⌘[</kbd> to switch away, then <kbd>⇧⌘U</kbd> to jump back. The 
 
 ## Local data and access
 
-When you reopen Nomoo after a normal quit, it [restores your layout and saved output](CHANGELOG.md#preview-limitations) in fresh shells. You'll need to restart agents and other programs.
+When you reopen Nomoo after a normal quit, it [restores your layout and saved output](docs/USAGE.md#closing-archiving-and-restoring) in fresh shells. You'll need to restart agents and other programs.
 
 By default, programs under your macOS account can read and control terminals via the CLI. On archive or quit, Nomoo saves up to 1 MiB of recent output per terminal as unencrypted text. Disable either feature or clear saved output in [Settings → General → Privacy](docs/USAGE.md#local-privacy). Shell history is separate.
 

@@ -62,6 +62,12 @@ def check_app(app, expected_channel=None):
         require(os.access(binary, os.X_OK), f"missing executable {binary.name}")
         subprocess.run(["lipo", binary, "-verify_arch", arch], check=True)
 
+    alias = contents / "Helpers/nomoo-dev"
+    if release:
+        require(not os.path.lexists(alias), "unexpected development CLI")
+    else:
+        require(alias.is_symlink() and os.readlink(alias) == "nomoo", "development CLI alias")
+
     icon = resources / "Nomoo.icns"
     with icon.open("rb") as stream:
         require(stream.read(4) == b"icns" and int.from_bytes(stream.read(4), "big") == icon.stat().st_size, "icon")
@@ -94,6 +100,7 @@ def check_app(app, expected_channel=None):
         require(manifest["ghostty.declared_source_commit"] == pin, "engine revision")
         require(manifest["ghostty.notice_scope"] == "pinned-source-notices", "engine notices")
     if release:
+        require(manifest.get("nomoo.signing") in ("adhoc", "developer-id"), "release signing mode")
         require(manifest["ghostty.build_variant"] == "standard-xcode-metal", "release engine")
         require("nomoo.source.local_changes" not in manifest and
                 re.fullmatch("[a-f0-9]{40}", manifest["nomoo.source.head"]), "release commit")
@@ -104,7 +111,7 @@ def check_app(app, expected_channel=None):
         subprocess.run(["shasum", "-a", "256", "-c", "--quiet", "SHA256SUMS"], cwd=inventory, check=True)
         if manifest["ghostty.notice_scope"] == "matched-arm64-candidate-archive":
             compare(ROOT / "third-party/Ghostty-1.4.0-arm64-candidate-audit.md", inventory / "Audited-Arm64-Candidate.md")
-    return f"Nomoo-{version}-{build if release else channel}-{arch}.zip", release
+    return f"Nomoo-{version}-{build if release else channel}-{arch}.zip", manifest.get("nomoo.signing") if release else None
 
 
 def check_zip(archive):
@@ -116,6 +123,10 @@ def check_zip(archive):
     with zipfile.ZipFile(archive) as package:
         for entry in package.infolist():
             path = Path(entry.filename)
+            # Permit only the fixed sibling alias. Never follow arbitrary ZIP links.
+            if entry.filename == "Nomoo.app/Contents/Helpers/nomoo-dev":
+                require(entry.file_size == 5 and package.read(entry) == b"nomoo", "invalid development CLI alias")
+                continue
             require(path.parts and path.parts[0] in ("Nomoo.app", "__MACOSX") and ".." not in path.parts
                     and (entry.external_attr >> 16) & 0o170000 != 0o120000, f"unexpected ZIP entry {path}")
     with tempfile.TemporaryDirectory(prefix="nomoo-verify-") as work:
@@ -123,9 +134,15 @@ def check_zip(archive):
         app = Path(work) / "Nomoo.app"
         subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
         compare(archive.parent / "BuildInfo.txt", app / "Contents/Resources/BuildInfo.txt")
-        filename, release = check_app(app)
+        filename, signing = check_app(app)
         require(filename == archive.name, "archive name")
-        if release:
+        if signing:
+            for binary in (app, app / "Contents/Helpers/nomoo"):
+                subprocess.run(["codesign", "--verify", "--strict", binary], check=True)
+                details = subprocess.check_output(["codesign", "-dv", binary], stderr=subprocess.STDOUT)
+                require((b"Signature=adhoc" in details.splitlines()) == (signing == "adhoc"),
+                        f"signature does not match {signing}: {binary.name}")
+        if signing == "developer-id":
             subprocess.run(["xcrun", "stapler", "validate", app], check=True)
             subprocess.run(["spctl", "--assess", "--type", "execute", "--verbose=2", app], check=True)
     print(f"PASS {archive.name}")

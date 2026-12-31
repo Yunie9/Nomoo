@@ -154,10 +154,10 @@
 			files = ();
 			name = "Embed CLI";
 			inputPaths = ("$(PROJECT_DIR)/.build/xcode-cli/$(CONFIGURATION)/nomoo");
-			outputPaths = ("$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/nomoo");
+			outputPaths = ("$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/nomoo", "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/nomoo-dev");
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\nmkdir -p \"$(dirname \"$SCRIPT_OUTPUT_FILE_0\")\"\ncp \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+			shellScript = "set -eu\nmkdir -p \"$(dirname \"$SCRIPT_OUTPUT_FILE_0\")\"\ncp \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\nln -sf nomoo \"$SCRIPT_OUTPUT_FILE_1\"\n";
 		};
 		923FE525C7DAFCFC00000012 /* Source membership exceptions */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;

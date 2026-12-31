@@ -9,7 +9,7 @@ Run commands from the repository root. Start with the basic checks, then choose 
 | Change | Command | Coverage |
 | --- | --- | --- |
 | Documentation or project metadata | `sh scripts/ci.sh --static` | Local links, script syntax, project settings and license manifests |
-| Application or CLI | `sh scripts/ci.sh` | Static checks plus engine checkout and cache failures, release tags, CI artifact collection, CLI build and offline help, development and release data paths, CLI routing, terminal titles, shortcuts, configuration, Workspace persistence and zsh history |
+| Application or CLI | `sh scripts/ci.sh` | Static checks plus engine checkout and cache failures, release tags, CI artifact collection, CLI build and offline help, development and release data paths, CLI routing, terminal titles, shortcuts, configuration, Workspace persistence, queued output clearing and zsh history |
 | Offline editors | `sh scripts/check-editors.sh` | Rebuild [Monaco](../Build/Monaco/README.md) and [Milkdown](../Build/Markdown/README.md) with Node.js and npm and compare the HTML and notices |
 
 These checks run without launching Nomoo or compiling GhosttyKit. The first build may need network access to download dependencies. See the [development guide](../docs/DEVELOPMENT.md) for toolchain requirements.
@@ -30,8 +30,8 @@ Replace `workflows.py` with any script below and keep the same two arguments.
 | Script | Coverage |
 | --- | --- |
 | [workflows.py](workflows.py) | IDs and metadata, session targeting, background jobs, notifications and navigation between windows |
-| [cli_control.py](cli_control.py) | Batches, queries and operations during close, repeated close attempts |
-| [workspace_recovery.py](workspace_recovery.py) | Interrupted archive and reopen operations, write locks, save failures, retries and cold starts |
+| [cli_control.py](cli_control.py) | Batches, queries and operations during close, repeated close attempts, terminal access restrictions and output saving |
+| [workspace_recovery.py](workspace_recovery.py) | Interrupted archive and reopen operations, blocked deletion with a live job, replacement after archiving the last Workspace, write locks, save failures, retries and cold starts |
 | [quit_recovery.py](quit_recovery.py) | Save failures on quit, preserving input, retries and quick exits |
 | [layout_cli.py](layout_cli.py) | Splits, moves between Desks and file alias conflicts |
 | [keybindings.py](keybindings.py) | Shortcut overrides, conflicts and reset |
@@ -67,6 +67,17 @@ swiftc -parse-as-library Sources/WindowGlass.swift Sources/File*.swift Sources/Q
 .build/file-tools-smoke
 ```
 
+Use real WebKit views to simulate the process termination callback and reject the first idle acknowledgement. Check acknowledged drafts, eviction retry and reload.
+
+```sh
+mkdir -p .build/monaco-smoke
+cp Sources/NomooCode.html .build/monaco-smoke/
+swiftc -parse-as-library Sources/WindowGlass.swift Sources/File*.swift Sources/QuickNavigation.swift \
+  CLI/Shared/WorkspaceRootResolver.swift Sources/WorkspaceState.swift Sources/DocumentPane.swift \
+  Sources/MonacoHost.swift Tests/Fixtures/FileMarkdown.swift Tests/MonacoLifecycleSmoke.swift -o .build/monaco-smoke/check
+.build/monaco-smoke/check --idle
+```
+
 The following test covers double Shift, directory inference, changing search scopes, the command palette and execution with Return.
 
 ```sh
@@ -97,16 +108,17 @@ swiftc -parse-as-library CLI/Shared/WorkspaceRootResolver.swift Sources/FileSear
 
 | Mode | Focus |
 | --- | --- |
-| `--sidebar`, `--buttons` | Always Visible Tabs and Regular Tabs, collapsing and inline display, number hints, status, unread markers, automatic titles and close confirmation |
+| `--split-guards` | Missing targets, marked text, open sheets and insufficient space leave existing tabs and focus intact |
+| `--sidebar`, `--buttons` | Always Visible Tabs and Regular Tabs, collapsing and inline display, number hints, status, unread markers, automatic titles, narrow panes, tab focus and close confirmation |
 | `--activity`, `--context` | Notifications and status, search, read state, navigation, shortcuts and IDs in the terminal environment |
 | `--navigation`, `--links` | Back and forward, file search, wrapped paths, opening on the right, Markdown and HTML preview and switching to source |
-| `--file-io`, `--editor-close`, `--closing-edits` | Reusing files, saving copies on conflict, reads during switches, new input during close and draft retention |
+| `--file-io`, `--editor-close`, `--closing-edits` | Reusing files, saving copies on conflict, reads during switches, late Monaco input after staging a close, cancellation and saving the retained draft |
 | `--monaco`, `--lifetime` | Focus and undo across panes, model eviction, background terminal output and resource release after hiding or closing |
 | `--config-reload`, `--settings`, `--appearance` | Reload and fallback, rebinding menu commands, language changes and live appearance updates |
-| `--mac-integration` | Finder paths, Help window, appearance, accessibility settings and window restoration |
+| `--mac-integration` | Finder paths, English and Chinese guide content and scrolling, Help window focus, appearance, accessibility settings and window restoration |
 | `--terminal-search`, `--clear` | History search, focus restoration, preserving scrollback and unsubmitted input after Ctrl+L |
 | `--resize`, `--resize-split` | Two-line prompts, resizing windows and panes, actual column counts and buffer contents |
-| `--close-recovery`, `--shutdown` | Interaction and retries after save failures, graceful terminal shutdown, timeouts and session isolation |
+| `--close-recovery`, `--shutdown` | Terminal access in other Workspaces during archival, archive history and window layout write failures, close retries, graceful terminal shutdown, timeouts and session isolation |
 | `--grid`, `--visibility` | Multi-pane layouts, terminal visibility and background output |
 
 Each run has its own report directory. On failure, check the printed `result.txt` path. `awaiting_activation` means the test is still waiting for window activation. `activation_unavailable` means it could not obtain foreground focus. Remove private paths and terminal contents from reports and screenshots before filing issues.

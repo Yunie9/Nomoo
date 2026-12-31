@@ -68,6 +68,13 @@ def check(app, cli):
                 assert split["axis"] == ("sideBySide" if direction in ["left", "right"] else "stacked")
                 assert split["children"] == ([target, pane] if leading else [pane, target])
                 assert abs(split["ratio"] - (0.4 if leading else 0.6)) < .01
+                if direction == "left":
+                    # A tenth of the new pane is below the minimum width.
+                    rejected = run("pane", "split", "--pane", target, "--direction", "right", "--ratio", "0.1", code=7)
+                    assert rejected["code"] == "CONFLICT" and "Not enough space" in rejected["message"], rejected
+                    assert run("split", "list", "--desk", desk) == [split]
+                    assert run("tab", "get", new["id"])["sessionId"] == new["sessionId"]
+                    same_input()
                 run("pane", "resize", target, "--ratio", "0.3")
                 updated = run("split", "get", split["id"])
                 assert abs(updated["ratio"] - (0.3 if leading else 0.7)) < .01

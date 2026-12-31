@@ -9,7 +9,7 @@
 | 场景 | 命令 | 检查范围 |
 |---|---|---|
 | 文档或工程元数据 | `sh scripts/ci.sh --static` | 本地链接、脚本语法、工程配置、许可清单 |
-| 应用或 CLI | `sh scripts/ci.sh` | 包含静态检查，另测引擎检出与缓存异常、发行标签、CI 产物收集、CLI 构建与离线帮助、开发版和正式版的数据路径与 CLI 路由、终端标题、快捷键、配置、工作区持久化和 zsh 历史 |
+| 应用或 CLI | `sh scripts/ci.sh` | 包含静态检查，另测引擎检出与缓存异常、发行标签、CI 产物收集、CLI 构建与离线帮助、开发版和正式版的数据路径与 CLI 路由、终端标题、快捷键、配置、工作区持久化、排队清除终端输出和 zsh 历史 |
 | 离线编辑器 | `sh scripts/check-editors.sh` | 使用 Node.js 和 npm 重建 [Monaco](MONACO.md) 与 [Milkdown](MARKDOWN.md)，比对网页和许可声明 |
 
 基础检查无需启动 Nomoo 或编译 GhosttyKit。首次构建可能需要联网下载依赖，工具链见[开发指南](DEVELOPMENT.md)。
@@ -30,8 +30,8 @@ python3 Tests/workflows.py "$app/Contents/MacOS/Nomoo" "$app/Contents/Helpers/no
 | 脚本 | 覆盖范围 |
 |---|---|
 | [workflows.py](../../Tests/workflows.py) | ID 与元数据、会话定位、后台任务、通知与跨窗口跳转 |
-| [cli_control.py](../../Tests/cli_control.py) | 批处理、关闭期间的查询和操作、重复关闭 |
-| [workspace_recovery.py](../../Tests/workspace_recovery.py) | 归档与重开中断、写锁、保存失败、重试与冷启动 |
+| [cli_control.py](../../Tests/cli_control.py) | 批处理、关闭期间的查询和操作、重复关闭、终端访问限制与输出保存开关 |
+| [workspace_recovery.py](../../Tests/workspace_recovery.py) | 归档与重开中断、归档不可写时保留前台任务、最后一个工作区归档后的替代工作区、写锁、保存失败、重试与冷启动 |
 | [quit_recovery.py](../../Tests/quit_recovery.py) | 退出时保存失败、保留输入、重试和快速退出 |
 | [layout_cli.py](../../Tests/layout_cli.py) | 分屏、跨工作台移动、文件别名冲突 |
 | [keybindings.py](../../Tests/keybindings.py) | 快捷键覆盖、冲突与恢复 |
@@ -67,6 +67,17 @@ swiftc -parse-as-library Sources/WindowGlass.swift Sources/File*.swift Sources/Q
 .build/file-tools-smoke
 ```
 
+以下用例使用真实 WebKit 模拟进程终止回调，并让第一次空闲回收确认失败。检查已同步草稿、重试回收和重新加载。
+
+```sh
+mkdir -p .build/monaco-smoke
+cp Sources/NomooCode.html .build/monaco-smoke/
+swiftc -parse-as-library Sources/WindowGlass.swift Sources/File*.swift Sources/QuickNavigation.swift \
+  CLI/Shared/WorkspaceRootResolver.swift Sources/WorkspaceState.swift Sources/DocumentPane.swift \
+  Sources/MonacoHost.swift Tests/Fixtures/FileMarkdown.swift Tests/MonacoLifecycleSmoke.swift -o .build/monaco-smoke/check
+.build/monaco-smoke/check --idle
+```
+
 单独检查双 Shift 手势、目录推导、搜索范围切换、命令面板与回车执行时运行以下用例。
 
 ```sh
@@ -97,16 +108,17 @@ swiftc -parse-as-library CLI/Shared/WorkspaceRootResolver.swift Sources/FileSear
 
 | 模式 | 重点 |
 |---|---|
-| `--sidebar`、`--buttons` | 常显与普通标签、收起与内联、数字键提示、状态与未读、自动标题、关闭确认 |
+| `--split-guards` | 目标缺失、模拟输入法组字、弹窗、空间不足时保留原有标签与焦点 |
+| `--sidebar`、`--buttons` | 常显与普通标签、收起与内联、数字键提示、状态与未读、自动标题、窄分屏、标签焦点、关闭确认 |
 | `--activity`、`--context` | 通知与状态、搜索、已读、定位、快捷键、终端环境中的 ID |
 | `--navigation`、`--links` | 前进后退、文件搜索、跨行路径、右侧打开、Markdown 与 HTML 预览及源码切换 |
-| `--file-io`、`--editor-close`、`--closing-edits` | 文件复用、冲突另存、切换时的读取、关闭时新输入和草稿保留 |
+| `--file-io`、`--editor-close`、`--closing-edits` | 文件复用、冲突另存、切换时的读取、关窗快照准备后到达的 Monaco 输入、取消关闭与保留草稿的保存 |
 | `--monaco`、`--lifetime` | 多分屏焦点与撤销、模型淘汰、后台终端输出、隐藏和关闭后的资源释放 |
 | `--config-reload`、`--settings`、`--appearance` | 配置重载与回退、菜单改绑、语言切换、外观实时更新 |
-| `--mac-integration` | Finder 路径处理、帮助窗口、外观和辅助功能选项、窗口恢复 |
+| `--mac-integration` | Finder 路径处理、双语指南内容与滚动、帮助窗口焦点、外观和辅助功能选项、窗口恢复 |
 | `--terminal-search`、`--clear` | 搜索历史、焦点恢复、Ctrl+L 后保留滚动历史及未提交输入 |
 | `--resize`、`--resize-split` | 双行提示符、窗口与分屏尺寸变化、实际列数与缓冲区 |
-| `--close-recovery`、`--shutdown` | 保存失败后的交互与重试、终端优雅停止、超时和会话隔离 |
+| `--close-recovery`、`--shutdown` | 归档期间其他工作区的终端访问、归档历史与窗口布局写入失败、关闭重试、终端优雅停止、超时和会话隔离 |
 | `--grid`、`--visibility` | 多分屏布局、终端可见性与后台输出 |
 
 每次运行使用独立报告目录。失败时查看命令打印的 `result.txt` 路径。`awaiting_activation` 表示仍在等待窗口激活，`activation_unavailable` 表示测试未取得前台焦点。提交问题前请从报告和截图中移除私有路径和终端内容。

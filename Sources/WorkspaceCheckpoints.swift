@@ -75,50 +75,61 @@ final class WorkspaceCheckpoints {
         else { reportedIssue = nil }
     }
 
-    private func committed() {
-        pendingSave?.cancel()
-        pendingSave = nil
-        saved()
-    }
-
     private func snapshots(replacing next: WindowState) -> [WindowState] {
         windows().map { $0.state.id == next.id ? next : $0.snapshot() }
     }
 
-    func saveLayout() throws {
-        try persistence.save(windows().map { $0.snapshot() })
-        committed()
+    func checkpointBeforeStop(deleting: UUID? = nil, _ completion: @escaping WriteCompletion) {
+        persistence.checkpoint(windows().map { $0.snapshot() }, deleting: deleting) { completion($0) }
     }
 
-    func saveRemoval(_ next: WindowState, retiring histories: Set<UUID>) throws {
+    func saveRemoval(_ next: WindowState, retiring histories: Set<UUID>,
+                     review: @escaping WorkspacePersistence.Review, completion: @escaping WriteCompletion) {
         let states = snapshots(replacing: next)
-        guard states.contains(where: { $0.id == next.id }) else { throw CocoaError(.fileWriteUnknown) }
-        // Retirement runs only after a successful write and excludes every
-        // history referenced by the committed layout or an archive.
-        persistence.discard(histories)
-        try persistence.save(states)
-        committed()
+        guard states.contains(where: { $0.id == next.id }) else {
+            completion(.failure(CocoaError(.fileWriteUnknown)))
+            return
+        }
+        persistence.remove(from: states, retiring: histories, review: review,
+                           completion: afterLayoutChange(completion))
     }
 
-    func archive(_ workspace: WorkspaceState, in owner: WorkspaceWindow,
-                 before: WindowState, next: WindowState) throws {
-        guard persistence.canSave else { throw CocoaError(.fileWriteNoPermission) }
-        // A live archive survives a process crash only up to this checkpoint.
-        // Failure must leave the workspace and its running terminals accessible.
-        try owner.saveHistory(to: persistence.store, workspaces: [workspace])
-        try persistence.archive(snapshots(replacing: before), replacing: next, workspace: workspace)
-        committed()
+    func checkpointArchive(_ workspace: WorkspaceState, in owner: WorkspaceWindow,
+                           completion: @escaping WriteCompletion) {
+        guard persistence.canSave else { completion(.failure(CocoaError(.fileWriteNoPermission))); return }
+        writeOutput(owner.historyTargets(in: [workspace])) { result, _ in completion(result) }
     }
 
-    func reopen(_ id: UUID, in next: WindowState) throws {
+    func archive(_ workspace: WorkspaceState, before: WindowState, next: WindowState,
+                 completion: @escaping WriteCompletion) {
+        // A different window may already be stopping jobs for a durable close.
+        guard !windows().contains(where: { $0.state.id != before.id && $0.shutdownPending }) else {
+            completion(.failure(CocoaError(.userCancelled)))
+            return
+        }
+        persistence.archive(snapshots(replacing: before), replacing: next, workspace: workspace,
+                            completion: afterLayoutChange(completion))
+    }
+
+    func reopen(_ id: UUID, in next: WindowState, completion: @escaping WriteCompletion) {
         let states = windows().isEmpty ? [next] : snapshots(replacing: next)
-        try persistence.reopen(id, in: states)
-        committed()
+        persistence.reopen(id, in: states, completion: afterLayoutChange(completion))
     }
 
-    func delete(_ id: UUID) throws {
-        try persistence.delete(id, keeping: windows().map { $0.snapshot() })
-        committed()
+    func delete(_ id: UUID, completion: @escaping WriteCompletion) {
+        persistence.delete(id, keeping: windows().map { $0.snapshot() }, completion: afterLayoutChange(completion))
+    }
+
+    private func afterLayoutChange(_ apply: @escaping WriteCompletion) -> WorkspacePersistence.Completion {
+        { [self] result in
+            apply(result)
+            // Never cancel newer edits. A failed transaction can supersede an
+            // earlier autosave before its first successful write.
+            switch result {
+            case .success: saved()
+            case .failure: scheduleSave()
+            }
+        }
     }
 
     typealias WriteCompletion = @MainActor (Result<Void, Error>) -> Void
@@ -128,7 +139,7 @@ final class WorkspaceCheckpoints {
     func prepareForQuit(_ closing: [WorkspaceWindow], completion: @escaping WriteCompletion) {
         guard persistence.canSave else { completion(.success(())); return }
         let archives = closing.flatMap { $0.archived.values.map($0.snapshotWorkspace) }
-        persistence.prepareForQuit(closing.map { $0.snapshot() }, archives: archives) { [self] result in
+        persistence.checkpoint(closing.map { $0.snapshot() }, archives: archives) { [self] result in
             guard case .success = result else { completion(result); return }
             saved()
             saveQuitOutput(closing) { result, _ in completion(result) }
@@ -141,7 +152,13 @@ final class WorkspaceCheckpoints {
     func saveQuitOutput(_ closing: [WorkspaceWindow], retrying: Set<UUID>? = nil,
                         completion: @escaping @MainActor (Result<Void, Error>, Set<UUID>) -> Void) {
         guard persistence.canSave else { completion(.success(()), []); return }
-        var targets = closing.flatMap { $0.historyTargets(includeActive: true) }.makeIterator()
+        writeOutput(closing.flatMap { $0.historyTargets(includeActive: true) },
+                    retrying: retrying, completion: completion)
+    }
+
+    private func writeOutput(_ snapshots: [WorkspaceWindow.HistoryTarget], retrying: Set<UUID>? = nil,
+                             completion: @escaping @MainActor (Result<Void, Error>, Set<UUID>) -> Void) {
+        var targets = snapshots.makeIterator()
         var failure: Error?
         var failed = Set<UUID>()
         func record(_ error: Error, _ id: UUID) {
@@ -168,24 +185,33 @@ final class WorkspaceCheckpoints {
 
     // Closing one window intentionally discards its active sessions. Its
     // membership commit must remain ordered with edits in all other windows.
-    func prepareWindowClose(_ owner: WorkspaceWindow) throws {
-        guard persistence.canSave else { return }
-        try saveLayout()
-        try persistence.updateArchives(owner.archived.values.map(owner.snapshotWorkspace))
-        try owner.saveHistory(to: persistence.store, includeActive: false)
+    func checkpointWindow(_ owner: WorkspaceWindow, final: Bool, completion: @escaping WriteCompletion) {
+        guard persistence.canSave else { completion(.success(())); return }
+        let targets = owner.historyTargets(includeActive: false)
+        func saveOutput() {
+            writeOutput(targets) { result, _ in completion(result) }
+        }
+        // After shutdown capture the final output only. The membership commit
+        // below must see any edits made in other windows during these writes.
+        if final { saveOutput(); return }
+        let archives = owner.archived.values.map(owner.snapshotWorkspace)
+        persistence.checkpoint(windows().map { $0.snapshot() }, archives: archives) { result in
+            guard case .success = result else { completion(result); return }
+            saveOutput()
+        }
     }
 
-    func closeWindow(_ window: WorkspaceWindow) throws {
-        guard persistence.canSave else { return }
+    func closeWindow(_ window: WorkspaceWindow, review: @escaping WorkspacePersistence.Review,
+                     completion: @escaping WriteCompletion) {
+        guard persistence.canSave else { completion(.success(())); return }
         let all = windows()
-        guard all.contains(where: { $0 === window }) else { throw CocoaError(.fileWriteUnknown) }
-        try window.saveHistory(to: persistence.store, includeActive: false)
-        for workspace in window.state.workspaces {
-            persistence.discard(workspace.terminalHistoryIDs)
+        guard all.contains(where: { $0 === window }) else {
+            completion(.failure(CocoaError(.fileWriteUnknown)))
+            return
         }
-        // Never remove the views until the new membership is committed.
-        try persistence.save(all.filter { $0 !== window }.map { $0.snapshot() })
-        committed()
+        let histories = Set(window.state.workspaces.flatMap(\.terminalHistoryIDs))
+        persistence.remove(from: all.filter { $0 !== window }.map { $0.snapshot() }, retiring: histories,
+                           review: review, completion: afterLayoutChange(completion))
     }
 }
 
@@ -199,7 +225,7 @@ extension WorkspaceWindow {
         historyTargets(in: Array(archived.values) + (includeActive ? state.workspaces : []))
     }
 
-    private func historyTargets(in workspaces: [WorkspaceState]) -> [HistoryTarget] {
+    fileprivate func historyTargets(in workspaces: [WorkspaceState]) -> [HistoryTarget] {
         guard general.privacy.saveTerminalOutput else { return [] }
         var targets = [HistoryTarget]()
         for workspace in workspaces {
@@ -218,10 +244,6 @@ extension WorkspaceWindow {
 
     func saveHistory(to store: WorkspaceStore, includeActive: Bool) throws {
         try saveHistory(to: store, targets: historyTargets(includeActive: includeActive))
-    }
-
-    fileprivate func saveHistory(to store: WorkspaceStore, workspaces: [WorkspaceState]) throws {
-        try saveHistory(to: store, targets: historyTargets(in: workspaces))
     }
 
     private func saveHistory(to store: WorkspaceStore, targets: [HistoryTarget]) throws {

@@ -14,9 +14,16 @@ version=$(plutil -extract CFBundleShortVersionString raw Sources/Info.plist)
 build=$(plutil -extract CFBundleVersion raw Sources/Info.plist)
 arch=$(uname -m)
 release=false
+notarize=false
 release_name="Nomoo-$version-$channel-$arch"
 if [ "$channel" = release ]; then
     release=true
+    case "${NOMOO_RELEASE_SIGNING:-adhoc}" in
+        adhoc) ;;
+        developer-id) notarize=true ;;
+        *) exit 2 ;;
+    esac
+    grep -Fxq "nomoo.signing=${NOMOO_RELEASE_SIGNING:-adhoc}" "$manifest"
     release_name="Nomoo-$version-$build-$arch"
     test -e .git
     changes=$(git status --porcelain --untracked-files=all)
@@ -32,7 +39,7 @@ esac
 # Reject missing runtime resources and inconsistent provenance before signing.
 python3 -I scripts/verify-package.py --assembled "$app" "$channel"
 sign_binary() {
-    if "$release"; then
+    if "$notarize"; then
         if [ -n "${NOMOO_SIGN_KEYCHAIN:-}" ]; then set -- --keychain "$NOMOO_SIGN_KEYCHAIN" "$1"; fi
         codesign --force --options runtime --timestamp --sign "$NOMOO_SIGN_IDENTITY" "$@"
     else
@@ -44,7 +51,7 @@ sign_binary "$app"
 codesign --verify --deep --strict "$app"
 "$cli" --help > /dev/null
 test "$("$cli" --version)" = "$version"
-if "$release"; then
+if "$notarize"; then
     ditto -c -k --sequesterRsrc --keepParent "$app" "$stage/submission.zip"
     set -- --keychain-profile "$NOMOO_NOTARY_PROFILE" --wait --output-format json
     if [ -n "${NOMOO_NOTARY_KEYCHAIN:-}" ]; then set -- "$@" --keychain "$NOMOO_NOTARY_KEYCHAIN"; fi

@@ -53,7 +53,11 @@ cmp BuildInfo.txt "$assets/BuildInfo.txt"
 cd "$assets"
 checksum=$(shasum -a 256 "$archive")
 printf '%s\n' "$checksum" | cmp - "$archive.sha256"
-for field in "version=$version" "build=$build" "architecture=$arch" "source.head=$commit" \
+set --
+if [ "$channel" = release ]; then
+    set -- "signing=${NOMOO_RELEASE_SIGNING:-adhoc}"
+fi
+for field in "$@" "version=$version" "build=$build" "architecture=$arch" "source.head=$commit" \
              "channel=$channel" "bundle_id=$bundle"; do
     # A duplicate field is ambiguous even if one of the entries matches.
     actual=$(awk -F= -v key="nomoo.${field%%=*}" '$1 == key {print}' BuildInfo.txt)

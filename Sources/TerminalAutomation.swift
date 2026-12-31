@@ -62,7 +62,9 @@ extension NomooCore {
         let sid = CoreKind.session.id(session)
         if caller && (q.session.map({$0 != sid}) == true || q.instance.map({$0 != instance}) == true) { throw gone }
         if let pinned = q.expectedSession, CoreKind.session.decode(pinned) != session { throw gone }
-        if terminal.isClosing || owner.shutdownPending { throw Failure("BUSY","Terminal is closing.") }
+        if terminal.isClosing || (q.action == "spawn" ? owner.shutdownPending : owner.blocksTerminalAccess(id)) {
+            throw Failure("BUSY", "Terminal or workspace is busy.")
+        }
         if q.action == "spawn" {
             guard let directory = q.cwd, let program = q.executable,
                   FileManager.default.isExecutableFile(atPath:program),

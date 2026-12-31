@@ -107,10 +107,8 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
         UNUserNotificationCenter.current().delegate = self
         var automationError: Error?
         do {
-            automation = try AutomationServer(socketPath: socketOverride, handler: { [weak self] request in
-                MainActor.assumeIsolated {
-                    self?.handle(request) ?? AutomationReply(success: false, message: "Nomoo is closing.")
-                }
+            automation = try AutomationServer(socketPath: socketOverride, handler: { [weak self] request, caller in
+                await self?.handle(request, caller: caller) ?? AutomationReply(success: false, message: "Nomoo is closing.")
             })
         } catch { automationError = error }
 
@@ -195,10 +193,17 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
             }
         }
         controller.discardHistory = { [weak self] id in self?.persistence.discard([id]) }
-        controller.persistArchive = { [weak self, weak controller] before, next, workspace in
-            guard let self, let controller else { throw CocoaError(.fileWriteNoPermission) }
-            try self.checkpoints.archive(workspace, in: controller, before: before, next: next)
-            DispatchQueue.main.async { [weak self] in self?.refreshHistory() }
+        controller.checkpointArchive = { [weak self, weak controller] workspace, done in
+            guard let self, let controller else { done(.failure(CocoaError(.fileWriteNoPermission))); return }
+            self.checkpoints.checkpointArchive(workspace, in: controller, completion: done)
+        }
+        controller.layoutCommitInProgress = { [weak self] in self?.persistence.committingLayout == true }
+        controller.persistArchive = { [weak self] before, next, workspace, done in
+            guard let self else { done(.failure(CocoaError(.fileWriteNoPermission))); return }
+            self.checkpoints.archive(workspace, before: before, next: next) { [weak self] result in
+                done(result)
+                if case .success = result { self?.refreshHistory() }
+            }
         }
         controller.didCommitLayout = { [weak self] in self?.activity.refresh() }
         controller.titleUpdated = { [weak self] in self?.activity.scheduleRefresh() }
@@ -221,13 +226,31 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
             self?.checkpoints.scheduleSave()
             self?.activity.scheduleRefresh()
         }
-        controller.prepareWindowClose = { [weak self, weak controller] in
-            guard let self, let controller else { return false }
-            return self.saveForWindowClose(controller, final: false, interactive: true)
+        controller.checkpointWindow = { [weak self, weak controller] final, done in
+            guard let self, let controller, !self.terminating else { done(false); return }
+            self.checkpoints.checkpointWindow(controller, final: final) { result in
+                if case .failure(let error) = result {
+                    done(false)
+                    self.reportWindowCloseError(error, owner: controller, final: final)
+                } else { done(true) }
+            }
         }
-        controller.commitWindowClose = { [weak self, weak controller] interactive in
-            guard let self, let controller else { return false }
-            return self.saveForWindowClose(controller, final: true, interactive: interactive)
+        controller.commitWindowClose = { [weak self, weak controller] interactive, review, done in
+            guard let self, let controller, !self.terminating else { done(false); return }
+            self.checkpoints.closeWindow(controller, review: { approve in
+                review { ready in
+                    approve(ready && !self.terminating && self.tools[controller.state.id]?.closeIfClean() != false)
+                }
+            }) { result in
+                switch result {
+                case .success: done(true)
+                case .failure(let error):
+                    done(false)
+                    if (error as? CocoaError)?.code != .userCancelled {
+                        self.reportWindowCloseError(error, owner: controller, final: true, interactive: interactive)
+                    }
+                }
+            }
         }
         controller.didClose = { [weak self, weak controller] in
             guard let self, let controller else { return }
@@ -243,30 +266,18 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
         return controller
     }
 
-    private func saveForWindowClose(_ owner: WorkspaceWindow, final: Bool, interactive: Bool) -> Bool {
-        guard !terminating else { return false }
-        // A file panel can open while the last terminal is stopping. A
-        // noninteractive close must never remove its parent over a draft.
-        if final, let panel = tools[owner.state.id] {
-            guard panel.closeIfClean() else { return false }
-        }
-        do {
-            if final { try checkpoints.closeWindow(owner) }
-            else { try checkpoints.prepareWindowClose(owner) }
-            return true
-        } catch {
-            fputs("Nomoo: window close canceled. \(error.localizedDescription)\n", stderr)
-            if interactive, !testMode {
-                let alert = NomooAlert()
-                alert.messageText = localized("Could not save all sessions")
-                let detail = final
-                    ? localized("The window remains open. Tasks that stopped cannot be resumed. Try closing again after fixing the storage issue.")
-                    : localized("The window remains open. Check available space and folder permissions, then try again.")
-                alert.informativeText = "\(detail)\n\n\(error.localizedDescription)"
-                alert.addCancelButton("Keep Open")
-                alert.beginSheetModal(for: owner.window)
-            }
-            return false
+    private func reportWindowCloseError(_ error: Error, owner: WorkspaceWindow, final: Bool,
+                                        interactive: Bool = true) {
+        fputs("Nomoo: window close canceled. \(error.localizedDescription)\n", stderr)
+        if interactive, !testMode {
+            let alert = NomooAlert()
+            alert.messageText = localized("Could not save all sessions")
+            let detail = final
+                ? localized("The window remains open. Tasks that stopped cannot be resumed. Try closing again after fixing the storage issue.")
+                : localized("The window remains open. Check available space and folder permissions, then try again.")
+            alert.informativeText = "\(detail)\n\n\(error.localizedDescription)"
+            alert.addCancelButton("Keep Open")
+            alert.beginSheetModal(for: owner.window)
         }
     }
 
@@ -277,6 +288,7 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !persistence.committingLayout else { return .terminateCancel }
         let closing = windows
         return termination.request(sender, windows: closing, panels: Array(tools.values),
                                    checkpoints: checkpoints, general: general, canSave: canSave,
@@ -357,7 +369,9 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
         guard let id = item.identifier?.rawValue, validateMenuItem(item) else { return }
         if ApplicationMenu.findActions[id] != nil { findAction(id)?(); return }
         if ApplicationHelpController.commands.contains(id) {
-            help.perform(id, directory: configuration.directory) { [weak self] in self?.showShortcutSettings() }
+            help.perform(id, directory: configuration.directory, useExternal: general.useExternal) { [weak self] in
+                self?.showShortcutSettings()
+            }
             return
         }
         switch id {
@@ -409,7 +423,7 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
 
     private func installMenu() {
         ApplicationMenu.install(target: self, action: #selector(performMenuCommand(_:)))
-        help.window?.refresh()
+        help.window?.refresh(useExternal: general.useExternal)
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -508,9 +522,11 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
         }
         panel.onReloadConfig = { [weak self] in self?.reloadSettings() }
         panel.onGeneral = { [weak self] value in self?.applyPreferences(value) }
-        panel.onClearSavedOutput = { [weak self] in
-            guard let self, self.canSave else { throw CocoaError(.fileWriteNoPermission) }
-            try self.store.clearSavedOutput()
+        panel.onClearSavedOutput = { [weak self] done in
+            guard let self, !self.terminating, !self.windows.contains(where: \.savingClosingOutput) else {
+                return done(.failure(CocoaError(.fileWriteUnknown)))
+            }
+            self.persistence.clearSavedOutput(completion: done)
         }
         panel.syncGeneral(general)
         panel.sync(glass, hasImage: wallpaper != nil)
@@ -601,8 +617,10 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
 
     private func applyPreferences(_ value: GeneralPreferences) {
         do {
+            let changedOpening = value.useExternal != general.useExternal
             try configuration.savePreferences(value)
             syncPreferences()
+            if changedOpening { help.window?.refresh(useExternal: general.useExternal) }
         } catch { reportConfigError(error) }
     }
 
@@ -869,65 +887,88 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
             alert.addCancelButton("Cancel")
             alert.addButton(withTitle: localized("Delete")).hasDestructiveAction = true
             guard alert.runModal() == .alertSecondButtonReturn else { return }
-            let tabs = item.desks.flatMap { $0.layout.contents }
-            let owner = windows.first { $0.archived[item.id] != nil }
-            guard try historicalWorkspace(id) != nil else { return }
-            let remove = { [weak self, weak owner] in
-                guard let self else { return }
-                do {
-                    try self.eraseArchived(item, owner:owner)
-                } catch { NomooAlert.reporting(error).runModal() }
-            }
-            if let owner {
-                owner.stopForRemoval(tabs.map(\.id), interactive: true) { approved in
-                    if approved { remove() }
+            guard let saved = try historicalWorkspace(id), !persistence.committingLayout,
+                  !windows.contains(where: \.shutdownPending) else { return }
+            let owner = windows.first { $0.archived[id] != nil }
+            let target = owner?.archived[id] ?? saved
+            let remove = { [weak self] in
+                self?.eraseArchived(target, owner: owner) { result in
+                    if case .failure(let error) = result { NomooAlert.reporting(error).runModal() }
                 }
             }
-            else { remove() }
+            guard let owner else { remove(); return }
+            let ids = target.desks.flatMap { $0.layout.contents.map(\.id) }
+            owner.stopForRemoval(ids, interactive: true, checkpoint: { [self] done in
+                checkpoints.checkpointBeforeStop(deleting: id) { result in
+                    done(result)
+                    if case .failure(let error) = result { NomooAlert.reporting(error).runModal() }
+                }
+            }) { approved in
+                if approved { remove() }
+            }
         } catch { NomooAlert.reporting(error).runModal() }
     }
 
-    private func eraseArchived(_ workspace:WorkspaceState, owner:WorkspaceWindow?) throws {
-        guard !windows.contains(where: { $0.state.workspaces.contains { $0.id == workspace.id } }) else {
-            throw NomooCore.Failure("CONFLICT","Workspace has been reopened.")
+    private func eraseArchived(_ workspace: WorkspaceState, owner: WorkspaceWindow?,
+                               completion: @escaping WorkspaceCheckpoints.WriteCompletion) {
+        guard !terminating, !persistence.committingLayout,
+              !windows.contains(where: { $0.state.workspaces.contains { $0.id == workspace.id } }) else {
+            completion(.failure(CocoaError(.userCancelled)))
+            return
         }
-        try checkpoints.delete(workspace.id)
-        owner?.destroyArchive(workspace.id)
-        refreshHistory()
+        checkpoints.delete(workspace.id) { [self] result in
+            if case .success = result { owner?.destroyArchive(workspace.id) }
+            refreshHistory()
+            completion(result)
+        }
     }
 
     private func reopenWorkspace(_ id: UUID) {
-        defer { refreshHistory() }
-        do {
-            guard let workspace = try historicalWorkspace(id) else { return }
-            _ = try restoreWorkspace(workspace, focus:true)
-            historyWindow?.closeWithoutRestoringFocus()
-        } catch {
-            let alert = NomooAlert.reporting(error)
-            alert.messageText = localized("Could not restore workspace")
-            if let panel = historyWindow { alert.beginSheetModal(for: panel) }
+        Task { @MainActor in
+            defer { refreshHistory() }
+            do {
+                guard let workspace = try historicalWorkspace(id) else { return }
+                _ = try await restoreWorkspace(workspace, focus: true)
+                historyWindow?.closeWithoutRestoringFocus()
+            } catch {
+                let alert = NomooAlert.reporting(error)
+                alert.messageText = localized("Could not restore workspace")
+                if let panel = historyWindow, panel.isVisible { _ = await alert.beginSheetModal(for: panel) }
+            }
         }
     }
 
-    private func restoreWorkspace(_ workspace:WorkspaceState, focus:Bool) throws -> WorkspaceWindow {
-        let live = windows.first { $0.archived[workspace.id] != nil }
-        let restored = live == nil ? WindowState(workspace:workspace).startingNewSessions().workspaces[0] : workspace
-        let owner:WorkspaceWindow
-        if let window = live ?? currentWindow {
-            guard !window.shutdownPending, try window.openWorkspace(restored, background: !focus, persist: { next in
-                try self.checkpoints.reopen(workspace.id, in: next)
-            }) != nil else {
-                throw NomooCore.Failure("CONFLICT","Workspace cannot be restored in the current window.")
-            }
-            owner = window
-            if focus { owner.window.makeKeyAndOrderFront(nil) }
-        } else {
-            guard focus else { throw NomooCore.Failure("NO_CONTEXT","Use --focus to create a window.") }
-            let next = WindowState(workspace: restored)
-            try checkpoints.reopen(workspace.id, in: next)
-            owner = createWindow(state: next)
+    private func restoreWorkspace(_ workspace: WorkspaceState, focus: Bool) async throws -> WorkspaceWindow {
+        guard !terminating, !persistence.committingLayout, !windows.contains(where: \.shutdownPending) else {
+            throw NomooCore.Failure("BUSY", "Finish the pending workspace operation first.")
         }
-        return owner
+        let live = windows.first { $0.archived[workspace.id] != nil }
+        let restored = live?.archived[workspace.id] ?? WindowState(workspace: workspace).startingNewSessions().workspaces[0]
+        let window = live ?? currentWindow
+        let previous = window?.state.selectedWorkspace
+        let next: WindowState
+        if let window {
+            guard let layout = window.layoutForReopen(restored, background: !focus) else {
+                throw NomooCore.Failure("CONFLICT", "Workspace cannot be restored in the current window.")
+            }
+            next = layout
+        } else {
+            guard focus else { throw NomooCore.Failure("NO_CONTEXT", "Use --focus to create a window.") }
+            next = WindowState(workspace: restored)
+        }
+        // Apply inside the completion before deferred autosave takes a snapshot.
+        return try await withCheckedThrowingContinuation { continuation in
+            checkpoints.reopen(workspace.id, in: next) { [self] result in
+                continuation.resume(with: result.map {
+                    guard let window else { return createWindow(state: next) }
+                    let activate = focus && window.state.selectedWorkspace == previous &&
+                        window.acceptsAutomation && tools[window.state.id]?.canCloseWithoutPrompt() != false
+                    window.applyReopen(restored, background: !activate)
+                    if activate { window.window.makeKeyAndOrderFront(nil) }
+                    return window
+                })
+            }
+        }
     }
 
     private func closeFocusedItem() {
@@ -1033,7 +1074,7 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
         }
     }
 
-    private func handle(_ request: AutomationRequest) -> AutomationReply {
+    private func handle(_ request: AutomationRequest, caller: AutomationServer.Client) async -> AutomationReply {
         func busy() -> AutomationReply {
             var reply = AutomationReply(success: false, message: "Nomoo is closing or waiting for a dialog.")
             reply.code = "BUSY"
@@ -1043,7 +1084,7 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
         if let q = request.terminal, request.action == .terminal { return core.terminal(q) }
         if let q = request.layout, request.action == .layout { return core.layout(q) }
         if let q = request.keybinding, request.action == .keybinding { return keybinding(q) }
-        if let q = request.control, request.action == .control { return control(q) }
+        if let q = request.control, request.action == .control { return await control(q, caller: caller) }
         if let q = request.activity, request.action == .activity {
             let reply = activity.perform(q)
             if reply.success && q.action == "focus" { activityPanel?.dismiss(restore:false) }
@@ -1171,11 +1212,13 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
     private func handlePaneAction(_ request: AutomationRequest, window: WorkspaceWindow, pane: UUID) -> AutomationReply {
         switch request.action {
         case .paneSplit:
-            guard let direction = request.direction,
-                  let id = window.split(direction == .right ? .sideBySide : .stacked, target: pane) else {
-                return AutomationReply(success: false, message: "Unable to split terminal pane.")
+            guard let direction = request.direction else {
+                return AutomationReply(success: false, message: "Specify a split direction.")
             }
-            return AutomationReply(success: true, paneID: id)
+            switch window.splitTerminal(direction == .right ? .sideBySide : .stacked, target: pane) {
+            case .success(let id): return AutomationReply(success: true, paneID: id)
+            case .failure(let reason): return AutomationReply(success: false, message: reason.rawValue)
+            }
         case .notify:
             guard let title = request.title, let status = request.status else {
                 return AutomationReply(success: false, message: "Notification needs a title and status.")
@@ -1231,10 +1274,10 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
 
 // CLI actions are a small allowlist of native, non-modal operations. No key event is synthesized.
 private extension NomooApplication {
-    func control(_ request: ControlRequest) -> AutomationReply {
+    func control(_ request: ControlRequest, caller: AutomationServer.Client) async -> AutomationReply {
         do {
             try request.validate()
-            let data = try performControl(request)
+            let data = try await performControl(request, caller: caller)
             var reply = AutomationReply(success:true)
             reply.payload = try JSONSerialization.data(withJSONObject:data)
             return reply
@@ -1252,7 +1295,7 @@ private extension NomooApplication {
         return validateMenuItem(item)
     }
 
-    func performControl(_ q: ControlRequest) throws -> Any {
+    func performControl(_ q: ControlRequest, caller: AutomationServer.Client) async throws -> Any {
         typealias Failure = NomooCore.Failure
         if q.action == "operation.get" { return try lifecycle.get(q.target ?? "") }
         if q.action == "action.list" || q.action == "action.run" {
@@ -1290,14 +1333,14 @@ private extension NomooApplication {
             else { owner.window.toggleFullScreen(nil) }
             return ["id":target.id,"sidebarVisible":owner.state.sidebarVisible]
         }
-        do { return try workspaceControl(q) }
+        do { return try await workspaceControl(q, caller: caller) }
         catch let failure as Failure { throw failure }
         catch {
             throw Failure("CONFLICT", "Workspace storage could not be updated. " + error.localizedDescription)
         }
     }
 
-    func workspaceControl(_ q:ControlRequest) throws -> Any {
+    func workspaceControl(_ q: ControlRequest, caller: AutomationServer.Client) async throws -> Any {
         if q.action == "workspace.history" {
             return try historyEntries().map { entry -> [String: Any] in
                 ["id": entry.publicID, "title": entry.workspace.name, "desks": entry.workspace.desks.count,
@@ -1327,7 +1370,7 @@ private extension NomooApplication {
                     throw Failure("CONFLICT","Resolve pending edits or dialogs before focusing this workspace.")
                 }
                 let reusedSessions = owner?.hasRunningSessions(in: workspace) ?? false
-                let destination = try restoreWorkspace(workspace,focus:q.focus)
+                let destination = try await restoreWorkspace(workspace, focus: q.focus)
                 refreshHistory()
                 return ["id":CoreKind.workspace.id(id),"windowId":CoreKind.window.id(destination.state.id),
                         "reusedSessions":reusedSessions,"focused":q.focus && destination.state.selectedWorkspace == id]
@@ -1350,12 +1393,23 @@ private extension NomooApplication {
         }
         let scope = try RemovalScope(action:q.action,id:id,item:workspace,window:owner)
         if q.dryRun { return q.action == "workspace.close" ? scope.details : lifecycle.preview(scope) }
+        guard !persistence.committingLayout, !erasing || !windows.contains(where: \.shutdownPending) else {
+            throw Failure("BUSY", "Finish the pending workspace operation first.")
+        }
         if let owner, scope.removeWorkspace, owner.state.selectedWorkspace == workspace.id,
            tools[owner.state.id]?.canCloseWithoutPrompt() == false {
             throw Failure("CONFLICT","Save the file tools document before closing.")
         }
         if q.action == "workspace.close" {
-            guard try owner?.archiveWorkspace(id) == true else { throw Failure("CONFLICT","Archive could not be saved.") }
+            guard let owner else { throw Failure("TARGET_GONE", "Workspace is no longer open.") }
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                owner.archiveWorkspace(id, validate: { [self] in
+                    guard caller.isCurrent else { throw Failure("TIMEOUT", "Archive request expired.") }
+                    guard !terminating, NSApp.modalWindow == nil, owner.window.attachedSheet == nil,
+                          owner.state.selectedWorkspace != id || tools[owner.state.id]?.canCloseWithoutPrompt() != false
+                    else { throw Failure("CONFLICT", "Window changed while saving the workspace.") }
+                }, completion: { continuation.resume(with: $0) })
+            }
             return ["id":scope.target,"archived":true]
         }
         return try lifecycle.remove(q, scope: scope, target: id, workspace: workspace, owner: owner,

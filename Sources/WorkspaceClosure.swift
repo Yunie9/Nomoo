@@ -4,7 +4,7 @@ import AppKit
 // graceful shutdown can finish much later, after a newer editor message.
 @MainActor
 final class WorkspaceClosure {
-    private enum Phase { case idle, reviewing, removing, window, closed }
+    private enum Phase: Equatable { case idle, reviewing, removing, archiving(UUID), window, closed }
     private var phase = Phase.idle
     var pending: Bool { phase != .idle }
     var closingWindow: Bool { phase == .window || phase == .closed }
@@ -16,12 +16,33 @@ final class WorkspaceClosure {
 
     func finish() { phase = .closed }
 
+    typealias Checkpoint = (@escaping WorkspaceCheckpoints.WriteCompletion) -> Void
+
+    var archivingWorkspace: UUID? {
+        guard case .archiving(let id) = phase else { return nil }
+        return id
+    }
+
+    typealias ArchiveCompletion = @MainActor (Result<WindowState, Error>) -> Void
+
+    func archive(workspace: UUID, operation: (@escaping ArchiveCompletion) -> Void,
+                 completion: @escaping ArchiveCompletion) {
+        guard !pending else { completion(.failure(CocoaError(.userCancelled))); return }
+        phase = .archiving(workspace)
+        operation { [self] result in
+            guard phase == .archiving(workspace) else { completion(.failure(CocoaError(.userCancelled))); return }
+            phase = .idle
+            completion(result)
+        }
+    }
+
     func remove(_ ids: [UUID], in owner: WorkspaceWindow, interactive: Bool,
+                checkpoint: Checkpoint?,
                 beforeStop: @escaping () -> Bool,
-                completion: @escaping (Bool) -> Void) {
-        guard !pending, !ids.isEmpty else { completion(false); return }
+                completion: @escaping (Review?) -> Void) {
+        guard !pending, !ids.isEmpty else { completion(nil); return }
         phase = .removing
-        func finishRemoval(_ approved: Bool) {
+        func finishRemoval(_ approved: Review?) {
             if !closed { phase = .idle }
             completion(approved)
         }
@@ -31,29 +52,38 @@ final class WorkspaceClosure {
             FileEditorInput.drain(documents) { [self] ok in
                 guard ok, phase == .removing else {
                     if interactive && !closed && !waitingForSave { FileEditorInput.reportFailure(in: owner.window) }
-                    finishRemoval(false)
+                    finishRemoval(nil)
                     return
                 }
                 next()
             }
         }
-        drain {
-            owner.reviewDocuments(ids, interactive: interactive) { [self] review in
-                guard phase == .removing, let review,
-                      owner.accepts(review, ids: ids, interactive: interactive), beforeStop() else {
-                    finishRemoval(false)
-                    return
-                }
-                let terminals = ids.compactMap { owner.terminal(for: $0) }
-                // A save prompt for one editor can outlive the last message
-                // from a different editor, even when there is no PTY to stop.
-                TerminalShutdownCoordinator.close(terminals, preferences: owner.general, interactive: interactive) { ok in
-                    guard ok, self.phase == .removing else { finishRemoval(false); return }
-                    drain {
-                        finishRemoval(owner.accepts(review, ids: ids, interactive: interactive))
+        func reviewAfterCheckpoint() {
+            drain {
+                owner.reviewDocuments(ids, interactive: interactive) { [self] review in
+                    guard phase == .removing, let review,
+                          owner.accepts(review, ids: ids, interactive: interactive), beforeStop() else {
+                        finishRemoval(nil)
+                        return
+                    }
+                    let terminals = ids.compactMap { owner.terminal(for: $0) }
+                    // A save prompt for one editor can outlive the last message
+                    // from a different editor, even when there is no PTY to stop.
+                    TerminalShutdownCoordinator.close(terminals, preferences: owner.general, interactive: interactive) { ok in
+                        guard ok, self.phase == .removing else { finishRemoval(nil); return }
+                        drain {
+                            finishRemoval(owner.accepts(review, ids: ids, interactive: interactive) ? review : nil)
+                        }
                     }
                 }
             }
+        }
+        // Reserve the window before yielding. Review editor input and job
+        // identities after the write, immediately before interrupting tasks.
+        guard let checkpoint else { reviewAfterCheckpoint(); return }
+        checkpoint { [self] result in
+            guard phase == .removing, case .success = result else { finishRemoval(nil); return }
+            reviewAfterCheckpoint()
         }
     }
 
@@ -79,13 +109,33 @@ final class WorkspaceClosure {
                 }
                 owner.reviewDocuments { review in
                     guard self.phase == .window else { return }
-                    guard let review, owner.accepts(review),
-                          owner.prepareWindowClose?() != false, owner.accepts(review) else {
+                    guard let review, owner.accepts(review) else {
                         owner.setClosingWindow(false)
                         return
                     }
-                    self.stopWindow(owner, review: review)
+                    self.checkpoint(owner, review: review, final: false) {
+                        self.stopWindow(owner, review: review)
+                    }
                 }
+            }
+        }
+    }
+
+    // A background write can outlive a WebKit edit or composition. Recheck
+    // the reviewed drafts before interrupting jobs and before removing views.
+    private func checkpoint(_ owner: WorkspaceWindow, review: Review, final: Bool,
+                            proceed: @escaping () -> Void) {
+        guard let save = owner.checkpointWindow else { proceed(); return }
+        save(final) { [self] saved in
+            guard phase == .window else { return }
+            guard saved else { owner.setClosingWindow(false); return }
+            FileEditorInput.drain(owner.editorDocuments()) { [self] ready in
+                guard phase == .window else { return }
+                guard ready, owner.accepts(review) else {
+                    owner.setClosingWindow(false)
+                    return
+                }
+                proceed()
             }
         }
     }
@@ -93,11 +143,13 @@ final class WorkspaceClosure {
     private func stopWindow(_ owner: WorkspaceWindow, review: Review) {
         TerminalShutdownCoordinator.close(owner.terminalViews, preferences: owner.general) { [weak owner] ok in
             guard let owner, self.phase == .window else { return }
-            guard ok, owner.accepts(review), owner.commitWindowClose?(true) != false else {
-                owner.setClosingWindow(false)
-                return
+            guard ok, owner.accepts(review) else { owner.setClosingWindow(false); return }
+            self.checkpoint(owner, review: review, final: true) {
+                owner.commitClose(interactive: true, review: review) { saved in
+                    guard saved else { owner.setClosingWindow(false); return }
+                    owner.window.close()
+                }
             }
-            owner.window.close()
         }
     }
 

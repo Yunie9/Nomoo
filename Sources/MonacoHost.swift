@@ -135,19 +135,25 @@ final class MonacoHost: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWi
         if visible.isEmpty {
             surface?.isHidden = true
             if loaded.isEmpty { releaseSurface() }
-            else if idle == nil {
-                let task = DispatchWorkItem { [weak self] in
-                    guard let self, self.visible.isEmpty, let timer = self.idle else { return }
-                    self.afterPendingInput { host, ok in
-                        guard host.visible.isEmpty, host.idle === timer else { return }
-                        host.idle = nil
-                        if ok { host.releaseSurface() }
-                    }
-                }
-                idle = task
-                DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: task)
+            else { scheduleIdleRelease() }
+        }
+    }
+
+    // A transient bridge failure or IME composition can outlast the first
+    // deadline. Retry once, without polling a stalled WebView indefinitely.
+    private func scheduleIdleRelease(retrying: Bool = false) {
+        guard idle == nil else { return }
+        let task = DispatchWorkItem { [weak self] in
+            guard let self, self.visible.isEmpty, let timer = self.idle else { return }
+            self.afterPendingInput { host, ok in
+                guard host.visible.isEmpty, host.idle === timer else { return }
+                host.idle = nil
+                if ok { host.releaseSurface() }
+                else if !retrying { host.scheduleIdleRelease(retrying: true) }
             }
         }
+        idle = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + (retrying ? 2 : 20), execute: task)
     }
 
     func draftIsCurrent(_ pane: DocumentPane) -> Bool { recovering[pane.codeID] == nil }

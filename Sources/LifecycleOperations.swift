@@ -67,7 +67,7 @@ final class LifecycleOperations {
 
     func remove(_ request: ControlRequest, scope: RemovalScope, target: UUID,
                 workspace: WorkspaceState, owner: WorkspaceWindow?, checkpoints: WorkspaceCheckpoints,
-                erase: @escaping (WorkspaceState, WorkspaceWindow?) throws -> Void) throws -> [String: String] {
+                erase: @escaping (WorkspaceState, WorkspaceWindow?, @escaping WorkspaceCheckpoints.WriteCompletion) -> Void) throws -> [String: String] {
         let operation = try begin(request, scope)
         let archived = request.action == "workspace.delete"
 
@@ -93,15 +93,19 @@ final class LifecycleOperations {
 
         // Waiting for editor messages or writing a checkpoint can outlive
         // the previewed job. Never interrupt a different foreground process.
-        func beforeStop() -> Bool {
-            if scope.hasRunningJobs(in: owner) {
-                do { try checkpoints.saveLayout() }
-                catch {
+        let needsCheckpoint = scope.hasRunningJobs(in: owner)
+        let checkpoint: WorkspaceClosure.Checkpoint = { done in
+            guard needsCheckpoint || archived else { done(.success(())); return }
+            checkpoints.checkpointBeforeStop(deleting: archived ? workspace.id : nil) { result in
+                if case .failure = result {
                     finish(.failed, "Could not save the current layout before stopping tasks.")
-                    return false
                 }
+                done(result)
             }
-            guard let item = current(), matches(item, stopping: true) else {
+        }
+        func beforeStop() -> Bool {
+            guard needsCheckpoint || !scope.hasRunningJobs(in: owner),
+                  let item = current(), matches(item, stopping: true) else {
                 finish(.conflict, "The target or foreground job changed before shutdown.")
                 return false
             }
@@ -117,20 +121,27 @@ final class LifecycleOperations {
                 finish(.conflict, "The target, its edits or its running tasks changed while closing.")
                 return
             }
-            do {
-                if archived {
-                    try erase(item, owner)
-                } else if try owner?.commitRemoval(scope, persist: checkpoints.saveRemoval) != true {
-                    finish(.failed, "Could not commit the window close. Check the open files and workspace storage.")
-                    return
+            if archived {
+                erase(item, owner) { result in
+                    switch result {
+                    case .success: finish(.completed)
+                    case .failure: finish(.failed, "Could not delete the workspace. The archive was kept.")
+                    }
                 }
-                finish(.completed)
-            } catch {
-                finish(.failed, "Could not save the changed workspace. The target was kept.")
+                return
+            }
+            guard let owner else { finish(.conflict, "Window unavailable."); return }
+            owner.commitRemoval(scope, checkpoints: checkpoints, validate: {
+                guard let latest = current() else { return false }
+                return matches(latest, stopping: false) && !scope.hasRunningJobs(in: owner)
+            }) { saved in
+                if saved { finish(.completed) }
+                else { finish(.failed, "Could not commit the close. Check the open files and workspace storage.") }
             }
         }
         if let owner {
-            owner.stopForRemoval(scope.tabs, interactive: false, beforeStop: beforeStop, completion: commit)
+            owner.stopForRemoval(scope.tabs, interactive: false, checkpoint: checkpoint,
+                                 beforeStop: beforeStop, completion: commit)
         } else {
             commit(true)
         }

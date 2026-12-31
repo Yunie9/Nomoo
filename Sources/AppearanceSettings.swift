@@ -231,7 +231,7 @@ final class AppearanceSettings: NSObject, NSTextFieldDelegate {
     private var noticeChecks: [NSButton] = []
     private let terminalCLI = NSButton(checkboxWithTitle: localized("Allow CLI access to terminals"), target: nil, action: nil)
     private let saveOutput = NSButton(checkboxWithTitle: localized("Save and restore terminal output"), target: nil, action: nil)
-    var onClearSavedOutput: (() throws -> Void)?
+    var onClearSavedOutput: ((@escaping @MainActor @Sendable (Result<Void, Error>) -> Void) -> Void)?
     private let noticeAccess = NSTextField(labelWithString:"")
     private var noticeQuery: Task<Void,Never>?
     private var preferences = GeneralPreferences()
@@ -478,7 +478,7 @@ final class AppearanceSettings: NSObject, NSTextFieldDelegate {
             check.action = #selector(changeGeneral)
         }
         general.addArrangedSubview(terminalCLI)
-        let clear = NSButton(title: localized("Clear Saved Output…"), target: self, action: #selector(clearSavedOutput))
+        let clear = NSButton(title: localized("Clear Saved Output…"), target: self, action: #selector(clearSavedOutput(_:)))
         clear.controlSize = .small
         let history = NSStackView(views: [saveOutput, NSView(), clear])
         general.addArrangedSubview(history)
@@ -581,16 +581,22 @@ final class AppearanceSettings: NSObject, NSTextFieldDelegate {
         }
     }
 
-    @objc private func clearSavedOutput() {
+    @objc private func clearSavedOutput(_ sender: NSButton) {
+        guard sender.isEnabled, let clear = onClearSavedOutput else { return }
         let alert = NomooAlert()
         alert.messageText = localized("Clear saved terminal output?")
         alert.informativeText = localized("This removes saved output for open and archived workspaces. Live terminals and shell command history are unaffected. If enabled, output can be saved again when archiving or quitting.")
         alert.addCancelButton("Cancel")
         alert.addButton(withTitle: localized("Clear Saved Output")).hasDestructiveAction = true
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response == .alertSecondButtonReturn else { return }
-            do { try self.onClearSavedOutput?() }
-            catch { NomooAlert.reporting(error).beginSheetModal(for: self.window) }
+        alert.beginSheetModal(for: window) { [weak sender] response in
+            guard let sender, response == .alertSecondButtonReturn else { return }
+            sender.isEnabled = false
+            clear { [weak sender] result in
+                sender?.isEnabled = true
+                guard case .failure(let error) = result,
+                      let owner = sender?.window?.isVisible == true ? sender?.window : NSApp.mainWindow else { return }
+                NomooAlert.reporting(error).beginSheetModal(for: owner)
+            }
         }
     }
 

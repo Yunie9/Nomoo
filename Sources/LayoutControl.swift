@@ -58,9 +58,11 @@ extension NomooCore {
         if request.action == "pane.split" {
             let cwd = request.directory.map { URL(fileURLWithPath:$0,isDirectory:true) }
             guard cwd.map(WorkspaceState.usableDirectory) ?? true else { throw AutomationError("Invalid directory.") }
-            guard let id = window.split(axis,target:target,before:before,ratio:ratio,directory:cwd,
-                                        title:request.title,background:true) else { throw blocked }
-            return try updated(.tab,id)
+            switch window.splitTerminal(axis, target: target, before: before, ratio: ratio, directory: cwd,
+                                        title: request.title, background: true) {
+            case .success(let id): return try updated(.tab, id)
+            case .failure(let reason): throw Failure("CONFLICT", reason.rawValue)
+            }
         }
         if request.action == "pane.resize" {
             guard let layout = desk.layout.resizing(pane.id, share:ratio),

@@ -12,11 +12,26 @@ final class AutomationServer {
     private var clients = 0
     private let source: DispatchSourceRead
     private let socketIdentity: stat
-    private let handler: (AutomationRequest) throws -> AutomationReply
+    typealias Handler = @MainActor (AutomationRequest, Client) async -> AutomationReply
+    private let handler: Handler
+
+    // The connection stays open until the handler returns. Recheck before
+    // committing an operation that yielded while saving terminal output.
+    struct Client: Sendable {
+        fileprivate let descriptor: Int32
+        fileprivate let deadline: DispatchTime
+
+        var isCurrent: Bool {
+            // Darwin POLLHUP also reports shutdown(SHUT_WR). A zero-byte
+            // send checks the reply side without adding bytes to the stream.
+            DispatchTime.now() < deadline && Darwin.send(descriptor, nil, 0, 0) == 0
+        }
+    }
+
     private var isRunning = true
 
     init(socketPath requestedPath: String? = nil,
-         handler: @escaping (AutomationRequest) throws -> AutomationReply) throws {
+         handler: @escaping Handler) throws {
         dispatchPrecondition(condition: .onQueue(.main))
         let primaryPath = try requestedPath ?? AutomationSocket.defaultPath()
         let directory = (primaryPath as NSString).deletingLastPathComponent
@@ -101,6 +116,39 @@ final class AutomationServer {
         let accepted = DispatchTime.now()
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             handleConnection(client, accepted: accepted)
+        }
+    }
+
+    private func handleConnection(_ client: Int32, accepted: DispatchTime) {
+        do {
+            let request = try AutomationSocket.receive(AutomationRequest.self, from: client,
+                                                        limit: AutomationSocket.requestLimit,
+                                                        deadline: accepted + .seconds(2))
+            try request.validate()
+            let caller = Client(descriptor: client, deadline: accepted + AutomationSocket.requestTimeout)
+            Task { @MainActor [self] in
+                var reply: AutomationReply
+                if !caller.isCurrent {
+                    reply = AutomationReply(success: false, message: AutomationSocket.Timeout().localizedDescription)
+                    reply.code = "TIMEOUT"
+                } else if !isRunning {
+                    reply = AutomationReply(success: false, message: "Nomoo is quitting.")
+                    reply.code = "BUSY"
+                } else {
+                    reply = await handler(request, caller)
+                }
+                finish(client, reply: reply)
+            }
+        } catch {
+            var failure = AutomationReply(success: false, message: error.localizedDescription)
+            failure.code = error is AutomationSocket.Timeout ? "TIMEOUT" : "INVALID_ARGUMENT"
+            finish(client, reply: failure)
+        }
+    }
+
+    private func finish(_ client: Int32, reply: AutomationReply) {
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            sendReply(reply, to: client)
             close(client)
             listenerQueue.async { [self] in
                 if clients == Self.clientLimit { source.resume() }
@@ -109,35 +157,7 @@ final class AutomationServer {
         }
     }
 
-    private func handleConnection(_ client: Int32, accepted: DispatchTime) {
-        let reply: AutomationReply
-        do {
-            let request = try AutomationSocket.receive(AutomationRequest.self, from: client,
-                                                        limit: AutomationSocket.requestLimit,
-                                                        deadline: accepted + .seconds(2))
-            try request.validate()
-            let result: AutomationReply? = try DispatchQueue.main.sync {
-                // A caller may time out while waiting for AppKit. On Darwin
-                // POLLHUP also reports shutdown(SHUT_WR). A zero-byte send
-                // checks the reply side without adding bytes to the stream.
-                guard Darwin.send(client, nil, 0, 0) == 0 else { return nil }
-                guard DispatchTime.now() < accepted + AutomationSocket.requestTimeout else {
-                    throw AutomationSocket.Timeout()
-                }
-                guard isRunning else {
-                    var failure = AutomationReply(success: false, message: "Nomoo is quitting.")
-                    failure.code = "BUSY"
-                    return failure
-                }
-                return try handler(request)
-            }
-            guard let result else { return }
-            reply = result
-        } catch {
-            var failure = AutomationReply(success: false, message: error.localizedDescription)
-            failure.code = error is AutomationSocket.Timeout ? "TIMEOUT" : "INVALID_ARGUMENT"
-            reply = failure
-        }
+    private func sendReply(_ reply: AutomationReply, to client: Int32) {
         do { try AutomationSocket.send(reply, to: client, limit: AutomationSocket.replyLimit) }
         catch is AutomationError {
             // Check the envelope size before retrying. Never append a second message to a failed write.

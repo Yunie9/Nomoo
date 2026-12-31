@@ -6,6 +6,8 @@ English · [简体中文](zh-CN/USAGE.md)
 
 ## Start with one task
 
+Open **Help → Nomoo User Guide** in the app for an offline reference. It shows your current shortcuts. The examples below use the defaults.
+
 Suppose you're working with a coding agent and want to run tests while reviewing the files it changes. Open Nomoo and try the following in a single Workspace.
 
 1. Press **⌃⌘O** to choose your project folder, then run your usual agent command. You can also press **⇧⌘N** to create a Workspace without a folder.
@@ -31,6 +33,8 @@ Press **⌘N** for a new window or **⌘B** to show or hide the sidebar. Use **�
 A Workspace can include multiple folders. Right-click the Workspace to set, change or remove its [root folder](WORKSPACE-ROOT.md). The first terminal in a new Desk starts in the fixed Workspace root when available. Existing terminals keep their current directories.
 
 Drag a tab to the edge of a pane to split it, or drop it in the center or on the tab bar to group it with the tabs there. Drag a tab to another Desk in the same Workspace to move it with its terminal session intact. Each pane's tab bar scrolls horizontally and brings the selected tab into view automatically.
+
+In a narrow pane, hover over the tab bar and click **…** to split the pane or add a tab. Hover over a truncated title to read its full name.
 
 ### Navigating the sidebar
 
@@ -61,6 +65,8 @@ Double-click a selected Workspace, Desk or tab to rename it. For Workspaces and 
 ## Opening files and links
 
 Hold **⌘** and hover over a path or link in terminal output. An underline marks targets you can open. **⌘-click** to open a file in the current Desk or **⇧⌘-click** to open it directly in an external app. Web links open in your browser or through a configured command.
+
+To swap the two file gestures, open **Settings → General → Files** and enable **Open files externally on ⌘ Click**. The in-app guide follows this setting.
 
 - If the file is already open in this Desk, Nomoo takes you to its tab. New files open in a pane on the right by default. Nomoo reuses an existing right pane when available.
 - Supported references include `Sources/TerminalView.swift:128:4`, `Sources/TerminalView.swift#L128-L135` and `Sources/TerminalView.swift(128,4)`. For a range, Nomoo jumps to the first line. Relative paths resolve from the current terminal or file directory.

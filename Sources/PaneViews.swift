@@ -222,6 +222,7 @@ final class TabHeader: SidebarCell, NSDraggingSource {
 }
 
 final class TabStrip: NSView {
+    static let minimumStride: CGFloat = 159
     private var selection: UUID?
     private var selectedIndex = 0
     private var revealPending = false
@@ -300,7 +301,7 @@ final class TabStrip: NSView {
         guard bounds.width > 0 else { return }
         let count = CGFloat(max(1, subviews.count))
         // Leave three points for the separator. A tiny pane still fits one whole tab.
-        let stride = min(bounds.width, min(180, max(159, bounds.width / count)))
+        let stride = min(bounds.width, min(180, max(Self.minimumStride, bounds.width / count)))
         extent = stride * CGFloat(subviews.count)
         for (index, label) in subviews.enumerated() {
             label.frame = NSRect(x: CGFloat(index) * stride, y: 1, width: max(0, stride - 3), height: 21)
@@ -325,18 +326,59 @@ final class SplitTarget: NSView {
     var atTop = false
     private let preview = NSView()
 
+    private var overflow: NSButton?
+    private var compact = false
+
+    private func setCompact(_ value: Bool) {
+        guard value != compact else { return }
+        compact = value
+        if value, overflow == nil {
+            let button = NSButton(image: NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)!,
+                                  target: self, action: #selector(showActions(_:)))
+            button.isBordered = false
+            button.toolTip = localized("Pane Actions")
+            button.setAccessibilityLabel(button.toolTip)
+            addSubview(button)
+            overflow = button
+        }
+        if value, let overflow { hover.controls = [overflow] }
+        else { hover.controls = actions }
+    }
+
+    @objc private func showActions(_ sender: NSButton) {
+        actionMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
+    }
+
+    func actionMenu() -> NSMenu {
+        let menu = NSMenu()
+        for button in actions {
+            let item = menu.addItem(withTitle: button.toolTip ?? "", action: #selector(runAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = button.tag
+            item.image = button.image
+        }
+        return menu
+    }
+
+    @objc private func runAction(_ item: NSMenuItem) {
+        guard window != nil, !isHiddenOrHasHiddenAncestor,
+              let button = actions.first(where: { $0.tag == item.tag }) else { return }
+        owner?.paneAction(button)
+    }
+
     override func layout() {
         super.layout()
         guard let strip, !strip.isHidden else { return }
-        let height = headerHeight
-        let y = bounds.height - height / 2 - 12
-        // The sidebar normally covers the traffic lights and workspace buttons.
-        let left = atTop ? max(0, 180 - convert(bounds, to: nil).minX) : 0
-        hover.frame = NSRect(x: left, y: bounds.height - height, width: max(0, bounds.width - left), height: height)
-        let step = min(28, max(0, (bounds.width - left - 8) / 4))
-        let start = bounds.width - 4 - step * CGFloat(actions.count)
+        let (left, row, height) = headerGeometry
+        let y = bounds.height - height + row / 2 - 12
+        hover.frame = NSRect(x: left, y: bounds.height - height, width: max(0, bounds.width - left), height: row)
+        // Preserve one readable tab before allocating space for three actions.
+        let available = bounds.width - left
+        setCompact(!actions.isEmpty && available < TabStrip.minimumStride + 14 + 28 * CGFloat(actions.count))
+        let step = min(28, max(0, available / 3))
+        let start = bounds.width - 4 - step * CGFloat(hover.controls.count)
         strip.frame = NSRect(x: left + 6, y: y, width: max(0, start - left - 10), height: 24)
-        for (index, button) in actions.enumerated() {
+        for (index, button) in hover.controls.enumerated() {
             button.frame = NSRect(x: start + CGFloat(index) * step, y: y, width: step, height: 24)
         }
         layoutContent(header: height)
@@ -346,17 +388,25 @@ final class SplitTarget: NSView {
     // All content shares one frame, regardless of which viewer owns the tab.
     private func layoutContent(header: CGFloat) {
         let area = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - header))
-        for view in subviews where view !== strip && view !== hover && view !== preview && !actions.contains(where: { $0 === view }) {
+        for view in subviews where view !== strip && view !== hover && view !== preview && view !== overflow && !actions.contains(where: { $0 === view }) {
             if view.frame != area { view.frame = area }
         }
     }
 
-    private var headerHeight: CGFloat {
-        guard atTop, let window else { return 30 }
-        return max(36, window.frame.height - window.contentLayoutRect.height)
+    private var headerGeometry: (left: CGFloat, row: CGFloat, height: CGFloat) {
+        guard atTop, let window else { return (0, 30, 30) }
+        let height = max(36, window.frame.height - window.contentLayoutRect.height)
+        // With the sidebar hidden, the window controls can cover a whole pane.
+        let inset = max(0, window.tabHeaderLeadingInset - convert(bounds, to: nil).minX)
+        if inset > 0 && bounds.width - inset < 100 { return (0, 30, height + 30) }
+        return (inset, height, height)
     }
 
     func updateActionHints(_ hints: [(title:String, tip:String)], focused: Bool) {
+        if let overflow {
+            overflow.toolTip = localized("Pane Actions")
+            overflow.setAccessibilityLabel(overflow.toolTip)
+        }
         for (button, hint) in zip(actions, hints) {
             let tip = focused ? hint.tip : hint.title
             guard button.toolTip != tip else { continue }
@@ -369,16 +419,16 @@ final class SplitTarget: NSView {
         guard let strip, strip.isHidden == visible else { return }
         strip.isHidden = !visible
         hover.isHidden = !visible
-        if !visible { actions.forEach { $0.isHidden = true } }
+        if !visible { hover.controls.forEach { $0.isHidden = true } }
         needsLayout = true
-        layoutContent(header: visible ? headerHeight : 0)
+        layoutContent(header: visible ? headerGeometry.height : 0)
     }
 
     private func placement(_ info: NSDraggingInfo) -> (axis: SplitAxis, before: Bool, rect: NSRect) {
         let point = convert(info.draggingLocation, from: nil)
         let x = point.x / max(1, bounds.width)
         let y = point.y / max(1, bounds.height)
-        if (strip?.isHidden == false && point.y > bounds.height - headerHeight) || (abs(x - 0.5) < 0.2 && abs(y - 0.5) < 0.2) {
+        if (strip?.isHidden == false && point.y > bounds.height - headerGeometry.height) || (abs(x - 0.5) < 0.2 && abs(y - 0.5) < 0.2) {
             return (.sideBySide, false, bounds)
         }
         if abs(x - 0.5) >= abs(y - 0.5) {

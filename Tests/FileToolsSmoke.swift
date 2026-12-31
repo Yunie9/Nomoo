@@ -21,6 +21,30 @@ private func checkAsyncSaves(in fixture: URL) throws {
     defer { try? FileManager.default.removeItem(at: root) }
     let url = root.appendingPathComponent("draft.txt")
     try Data("original".utf8).write(to: url)
+    // Two windows start with the same disk revision. Only one may publish.
+    let shared = root.appendingPathComponent("shared.txt")
+    try Data("base".utf8).write(to: shared)
+    var winners = [String]()
+    var conflicts = 0
+    var responses = 0
+    let revisions = try [FileDocument(url: shared), FileDocument(url: shared)]
+    for (revision, text) in zip(revisions, ["left", "right"]) {
+        revision.writeSnapshot(text) { result in
+            responses += 1
+            switch result {
+            case .success: winners.append(text)
+            case .failure(FileDocument.OpenError.changed): conflicts += 1
+            default: break
+            }
+        }
+    }
+    let saveDeadline = Date().addingTimeInterval(5)
+    while responses < 2, Date() < saveDeadline {
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+    }
+    let published = try String(contentsOf: shared, encoding: .utf8)
+    try check(winners == [published] && conflicts == 1, "overlapping saves did not preserve the winner")
+    try FileManager.default.removeItem(at: shared)
     let container = NSView(frame: .zero)
     let pane = DocumentPane(document: try FileDocument(url: url), frame: .zero,
                             host: MonacoHost(container: container), isMarkdown: false, line: nil)

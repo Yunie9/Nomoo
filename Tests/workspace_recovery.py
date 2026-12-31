@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Exercise interrupted recovery and write failures in disposable Nomoo instances."""
 from contextlib import contextmanager
+import base64
 import fcntl
 import json
 import re
 import os
 from pathlib import Path
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 
 def check(app, cli, root):
@@ -105,9 +108,9 @@ def check(app, cli, root):
             assert output.count(marker) == 1, ("Missing or duplicated archive output after SIGKILL", marker, output)
         return tab
 
-    def close(kind, target):
-        revision = run(kind, "close", target, "--dry-run")["revision"]
-        operation = run(kind, "close", target, "--yes", "--if-revision", revision)
+    def close(kind, target, action="close"):
+        revision = run(kind, action, target, "--dry-run")["revision"]
+        operation = run(kind, action, target, "--yes", "--if-revision", revision)
         for _ in range(100):
             operation = run("operation", "get", operation["operationId"])
             if operation["state"] != "pending":
@@ -226,6 +229,58 @@ def check(app, cli, root):
         restored_tab(closed, restored["sessionId"], marker, latest)
     print("PASS failed archive and live/cold restore leave layout intact, retry survives restart")
     print("PASS SIGKILL after archive and reopen preserves output and unique workspace membership")
+
+    # Archiving the last Workspace creates a replacement. The live canvas
+    # and the committed layout must use the same IDs even before autosave.
+    with instance(interrupt=True):
+        run("workspace", "close", live)
+        run("workspace", "close", closed)
+        saved, = json.loads(state.read_text())
+        raw = uuid.UUID(saved["selectedWorkspace"]).bytes
+        replacement, = run("workspace", "list")
+        assert replacement["id"] == "ws_" + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+        assert replacement["id"] not in {active, live, closed}
+        window, = run("window", "list")
+        assert window["selectedWorkspaceId"] == replacement["id"]
+        terminal, = run("tab", "list", "--workspace", replacement["id"])
+        assert window["focusedTabId"] == terminal["id"]
+        print_marker(terminal, "REPLACEMENT")
+    with instance():
+        recovered, = run("workspace", "list")
+        assert recovered["id"] == replacement["id"]
+        assert {w["id"] for w in run("workspace", "history")} == {active, live, closed}
+    print("PASS last workspace archive creates a usable replacement that survives interruption")
+
+    # Make only the archive immutable. A writable active layout alone must
+    # never authorize interrupting an archived job before deletion.
+    with instance():
+        protected = create("Protected")
+        tab, = run("tab", "list", "--workspace", protected)
+        target = ["--tab", tab["id"]]
+        run("terminal", "wait", *target, "--idle", "0.35", "--timeout", "5")
+        run("terminal", "type", *target, "sleep 60")
+        run("terminal", "submit", *target)
+        for _ in range(80):
+            task = run("terminal", "process", *target)
+            if task.get("process") == "sleep":
+                break
+            time.sleep(.05)
+        else:
+            raise AssertionError(task)
+        run("workspace", "close", protected)
+        flags = archive.stat().st_flags
+        os.chflags(archive, flags | stat.UF_IMMUTABLE)
+        try:
+            op = close("workspace", protected, action="delete")
+            assert op["state"] == "failed" and "before stopping" in op["message"], op
+        finally:
+            os.chflags(archive, flags)
+        assert run("workspace", "reopen", protected, "--focus")["reusedSessions"]
+        assert run("terminal", "process", *target)["foregroundId"] == task["foregroundId"]
+        run("workspace", "close", protected)
+        assert close("workspace", protected, action="delete")["state"] == "completed"
+        assert protected not in [w["id"] for w in run("workspace", "history")]
+    print("PASS blocked archive deletion preserves the foreground job until a successful retry")
 
     # Launching a fallback window must never replace an unreadable snapshot.
     state.write_bytes(state.read_bytes()[:16])

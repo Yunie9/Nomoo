@@ -103,6 +103,10 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
             Task { await checkCloseRecovery(window, original) }
             return
         }
+        if CommandLine.arguments.last == "--split-guards" {
+            checkSplitGuards(window, original)
+            finish(true)
+        }
         if CommandLine.arguments.last == "--buttons" {
             // Reparenting an already loaded Quick Look tab must not put its toolbar
             // under the split header or leave an empty band after merging.
@@ -199,6 +203,21 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
             let merged = row(1)
             merged.setHovered(true)
             window.window.layoutIfNeeded()
+            guard let label = sidebar.subviews.first(where: { $0.identifier?.rawValue == "developmentLabel" }) as? NSTextField,
+                  label.stringValue == "DEV", !label.isHidden,
+                  label.frame.width >= label.fittingSize.width, label.frame.maxX <= 180 - 72,
+                  sidebar.hitTest(NSPoint(x: label.frame.midX, y: label.frame.midY)) is SidebarDragArea
+            else { finish(false) }
+            window.toggleSidebar()
+            window.window.layoutIfNeeded()
+            guard label.isHidden,
+                  let strip = sidebar.subviews.compactMap({ $0 as? TabStrip }).first,
+                  strip.frame.minX == window.window.tabHeaderLeadingInset + 6,
+                  strip.frame.minX < 110 else { finish(false) }
+            window.toggleSidebar()
+            window.window.layoutIfNeeded()
+            guard !label.isHidden else { finish(false) }
+            results.append("dev=label,narrow,drag,hide,restore")
             guard let more = merged.moreButton, !more.isHidden, more.action != nil,
                   merged.disclosure?.isHidden == false, merged.regularTabsButton == nil,
                   let deskBadge = merged.statusBadge, let tabBadge = merged.singleTabStatusButton,
@@ -333,6 +352,51 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
                 narrowStrip()
                 guard strip.bounds.minX == 0 else { self.finish(false) }
                 self.results.append("tabs=minimumWidth,wheel,revealBothDirections")
+                guard let pane = strip.superview as? SplitTarget, let split = pane.superview as? PaneSplitView,
+                      let session = window.activeTerminal else { self.finish(false) }
+                let longTitle = String(repeating: "代码 Review – ", count: 10) + "End"
+                guard window.updateItem(first, title: longTitle, status: nil) else { self.finish(false) }
+                window.toggleSidebar()
+                window.window.layoutIfNeeded()
+                split.setPosition(168, ofDividerAt: 0)
+                window.window.layoutIfNeeded()
+                self.results.append("narrow=\(pane.bounds.width) strip=\(strip.bounds.width) controls=\(pane.hover.controls.count)")
+                guard pane.bounds.width <= 180, strip.bounds.width > 100,
+                      pane.actionMenu().items.map(\.title) == window.paneHints.map(\.tip),
+                      pane.hover.controls.count == 1, pane.actions.allSatisfy({ $0.isHidden }),
+                      strip.frame.maxY <= pane.bounds.height - 36, session.frame.maxY <= strip.frame.minY,
+                      firstTab.toolTip == longTitle, firstTab.caption.frame.width > 0 else { self.finish(false) }
+                for (command, id) in [("nextTab", second), ("previousTab", first)] {
+                    guard window.performCommand(command), window.focusedPaneID == id else { self.finish(false) }
+                    window.window.layoutIfNeeded()
+                    guard let selected = strip.subviews.compactMap({ $0 as? TabHeader }).first(where: { $0.tabID == id }),
+                          strip.bounds.contains(selected.frame), selected.isAccessibilitySelected(),
+                          window.window.firstResponder === window.activeTerminal else { self.finish(false) }
+                }
+                split.setPosition(split.bounds.width / 2, ofDividerAt: 0)
+                window.toggleSidebar()
+                window.window.layoutIfNeeded()
+                guard pane.hover.controls.count == 3, window.activeTerminal === session else { self.finish(false) }
+                self.results.append("tabs=compactActions,longTitle,keyboardFocus,restore")
+                // Run the menu command while a different pane has focus.
+                split.setPosition(168, ofDividerAt: 0)
+                window.window.layoutIfNeeded()
+                guard window.performCommand("previousTab"), window.focusedPaneID != first,
+                      window.focusedPaneID != second else { self.finish(false) }
+                let menu = pane.actionMenu()
+                menu.performActionForItem(at: 2)
+                let third = window.focusedPaneID
+                guard let fourth = window.newTab(), let fifth = window.newTab() else { self.finish(false) }
+                window.window.layoutIfNeeded()
+                guard let group = firstHeader()?.superview, group.subviews.count == 5 else { self.finish(false) }
+                for id in [fourth, third, second, first] {
+                    guard window.performCommand("previousTab"), window.focusedPaneID == id else { self.finish(false) }
+                    window.window.layoutIfNeeded()
+                    guard let tab = group.subviews.compactMap({ $0 as? TabHeader }).first(where: { $0.tabID == id }),
+                          group.bounds.contains(tab.frame) else { self.finish(false) }
+                }
+                guard window.focusPane(fifth), window.focusPane(first), window.activeTerminal === session else { self.finish(false) }
+                self.results.append("tabs=menuTarget,fiveTabs,reverseNavigation")
                 Task {
                     await self.checkAutomaticTitleButtons(window)
                     self.finish(true)
@@ -1053,11 +1117,19 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
                 window.window.layoutIfNeeded()
                 let blank = rootView.convert(NSPoint(x: 94, y: rootView.bounds.height - 18), to: rootView.superview)
                 let content = rootView.convert(NSPoint(x: rootView.bounds.midX, y: rootView.bounds.height - 18), to: rootView.superview)
-                guard rootView.hitTest(blank) is SidebarDragArea, !(rootView.hitTest(content) is SidebarDragArea) else {
+                let sidebarVisible = window.state.sidebarVisible
+                guard (rootView.hitTest(blank) is SidebarDragArea) == sidebarVisible,
+                      !(rootView.hitTest(content) is SidebarDragArea) else {
                     self.finish(false)
                 }
                 let rows = headers(rootView).filter { !$0.isHiddenOrHasHiddenAncestor }
-                guard rows.count == count + 1, let event = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
+                if !sidebarVisible {
+                    let start = rows.map { $0.convert($0.bounds, to: nil).minX }.min()
+                    guard start == window.window.tabHeaderLeadingInset,
+                          !rows.contains(where: { $0.frame.minX == 0 && $0.superview === rootView })
+                    else { self.finish(false) }
+                }
+                guard rows.count == count + (sidebarVisible ? 1 : 0), let event = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
                     modifierFlags: [], timestamp: 0, windowNumber: window.window.windowNumber,
                     context: nil, eventNumber: 0, trackingNumber: 0, userData: nil) else { self.finish(false) }
                 for row in rows { row.mouseEntered(with: event) }
@@ -1468,7 +1540,7 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
             let originalSurface = original.surface
             let originalPID = original.foregroundPID
             var archived: WorkspaceState?
-            window.persistArchive = { _, _, workspace in archived = workspace }
+            window.persistArchive = { _, _, workspace, done in archived = workspace; done(.success(())) }
             respondToConfirmation("default")
             click(0, "Close")
             guard let archived, archived.id == workspace.id, archived.desks.first?.showsRegularTabs != true,
@@ -2082,14 +2154,25 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
         let id = window.focusedPaneID
         let session = original.sessionID
         await checkHistoryRetry(window, original, id: id)
+        let store = WorkspaceStore(url: root.appendingPathComponent("preflight.json"))
+        let persistence = WorkspacePersistence(store: store)
+        guard (try? persistence.open()) != nil,
+              (try? FileManager.default.createDirectory(at: store.url, withIntermediateDirectories: false)) != nil
+        else { finish(false) }
+        let checkpoints = WorkspaceCheckpoints(persistence: persistence, windows: { [weak window] in
+            [window].compactMap { $0 }
+        }, report: { _, _ in self.finish(false) })
         var commits = [Bool]()
         var retirements = [UUID]()
         var closed = 0
         window.didClose = { closed += 1 }
         window.discardHistory = { retirements.append($0) }
-        window.commitWindowClose = { interactive in commits.append(interactive); return false }
+        window.commitWindowClose = { interactive, _, done in commits.append(interactive); done(false) }
         guard let scope = try? RemovalScope(action: "tab.close", id: id, item: window.state.workspaces[0], window: window),
-              scope.removeWorkspace, !window.commitRemoval(scope, persist: { _, _ in self.finish(false) }) else { finish(false) }
+              scope.removeWorkspace else { finish(false) }
+        var committed: Bool?
+        window.commitRemoval(scope, checkpoints: checkpoints, validate: { true }) { committed = $0 }
+        guard committed == false else { finish(false) }
         window.closePane(id, confirm: false)
         guard closed == 0, commits == [false, true], retirements.isEmpty, !window.shutdownPending,
               !window.window.ignoresMouseEvents, window.window.firstResponder === original,
@@ -2103,25 +2186,39 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
         window.closePane(id, confirm: false)
         guard original.surface == nil, retirements == [id], window.focusedPaneID == file else { finish(false) }
         var prepares = 0
-        window.prepareWindowClose = { [weak window] in
+        window.checkpointWindow = { [weak window] final, done in
+            if final { DispatchQueue.main.async { done(prepares > 2) }; return }
             prepares += 1
             guard let window, window.shutdownPending, window.window.ignoresMouseEvents,
                   !window.windowShouldClose(window.window), window.newTab() == nil,
                   window.newDesk() == nil, window.newWorkspace(directory: url.deletingLastPathComponent()) == nil
             else { self.finish(false) }
-            return prepares > 1
+            var returned = false
+            checkpoints.checkpointWindow(window, final: false) { result in
+                guard returned, window.shutdownPending else { self.finish(false) }
+                switch result {
+                case .failure:
+                    guard prepares == 1 else { self.finish(false) }
+                    done(false)
+                case .success:
+                    guard prepares > 1 else { self.finish(false) }
+                    done(true)
+                }
+            }
+            returned = true
         }
-        for attempt in 1...2 {
+        for attempt in 1...3 {
             guard !window.windowShouldClose(window.window) else { finish(false) }
             await waitUntil { !window.shutdownPending }
+            if attempt == 1 { try? FileManager.default.removeItem(at: store.url) }
             guard closed == 0, prepares == attempt,
-                  commits.count == attempt + 1, !window.window.ignoresMouseEvents, !window.shutdownPending,
+                  commits.count == (attempt == 3 ? 3 : 2), !window.window.ignoresMouseEvents, !window.shutdownPending,
                   window.containsPane(file), window.focusedPaneID == file else { finish(false) }
         }
-        window.commitWindowClose = { interactive in commits.append(interactive); return true }
+        window.commitWindowClose = { interactive, _, done in commits.append(interactive); done(true) }
         guard !window.windowShouldClose(window.window) else { finish(false) }
         await waitUntil { closed == 1 }
-        guard closed == 1, prepares == 3,
+        guard closed == 1, prepares == 4,
               commits == [false, true, true, true], window.newTab() == nil else { finish(false) }
         results.append("window_preflight_failure_commit_failure_reentry_and_retry=true")
         finish(true)
@@ -2142,6 +2239,29 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
         let blocked = store.historyFile(id)
         do {
             try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+            let workspaceID = window.state.selectedWorkspace
+            guard let background = window.newWorkspace(directory: root, background: true),
+                  let unrelated = background.desks.first?.layout.contents.first?.id else { finish(false) }
+            var archiveFailed = false
+            window.checkpointArchive = { [weak window] workspace, done in
+                guard let window else { self.finish(false) }
+                checkpoints.checkpointArchive(workspace, in: window, completion: done)
+            }
+            window.archiveWorkspace(workspaceID) { result in
+                guard case .failure = result, !window.shutdownPending else { self.finish(false) }
+                archiveFailed = true
+            }
+            guard window.blocksTerminalAccess(id), !window.blocksTerminalAccess(unrelated),
+                  window.newTab() == nil, !archiveFailed else { finish(false) }
+            await waitUntil { archiveFailed }
+            window.checkpointArchive = nil
+            guard !window.blocksTerminalAccess(id), window.state.selectedWorkspace == workspaceID,
+                  original.surface != nil, store.history(sibling) != nil else { finish(false) }
+            window.closePane(unrelated, confirm: false)
+            await waitUntil { !window.shutdownPending }
+            guard window.state.workspaces.count == 1 else { finish(false) }
+            results.append("archive_allows_unrelated_terminal_and_blocks_layout_changes=true")
+            results.append("archive_failure_keeps_live_session_and_saves_sibling=true")
             var failed: Set<UUID>?
             checkpoints.saveQuitOutput([window]) { result, ids in
                 guard case .failure = result else { self.finish(false) }
@@ -2193,6 +2313,7 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
                 Task { @MainActor in
                     await self.code(window, "e.getValue().includes('before') && !e.getRawOptions().readOnly")
                     guard let pane = window.focusedDocument, pane.editing, !pane.dirty else { self.finish(false) }
+                    await self.requireKeyWindow(window)
                     self.respondToConfirmation("default")
                     guard window.performCommand("deleteDesk"), window.shutdownPending else { self.finish(false) }
                     await self.waitUntil { idle.isClosing }
@@ -2278,6 +2399,9 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
     }
 
     private func checkEditorClose(_ window: WorkspaceWindow, _ original: TerminalView) async {
+        // Opening the split before AppKit activates the first terminal can
+        // redirect focus while the deferred file reader is still loading.
+        await requireKeyWindow(window)
         // Queue input and request removal in the same main-actor turn. WebKit must
         // process the edit before the close review can trust the native draft.
         func queueInput(_ web: WKWebView, _ script: String) {
@@ -2415,15 +2539,44 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
         let commit = answerSavePrompt("Save")
         let latest = next.draft
         var saved = false
-        window.commitWindowClose = { _ in
+        window.commitWindowClose = { _, _, done in
             saved = (try? String(contentsOf: file, encoding: .utf8)) == next.draft && next.draft != latest
-            return false
+            done(false)
         }
         queueInput(web, edit)
         window.window.performClose(nil)
         await waitUntil { !window.shutdownPending }
         guard saved, !commit.isValid, window.containsPane(retryID), !next.dirty else { finish(false) }
         results.append("window_close_saves_pending_input_before_commit=true")
+
+        // Queue a real Monaco change after staging the last window removal.
+        // The final bridge barrier must reject the commit and keep the Tab alive.
+        let beforeLateEdit = next.draft
+        var rejected = false
+        window.commitWindowClose = { _, review, done in
+            checkpoints.closeWindow(window, review: { approve in
+                queueInput(web, "nomoo.editor('\(next.codeID)').pushUndoStop(); " + edit)
+                review(approve)
+            }) { result in
+                if case .failure(let error) = result { rejected = (error as? CocoaError)?.code == .userCancelled }
+                done(false)
+            }
+        }
+        window.setClosingWindow(true)
+        window.commitClose(interactive: false, review: WorkspaceWindow.CloseReview()) { _ in
+            window.setClosingWindow(false)
+        }
+        await waitUntil { !window.shutdownPending }
+        guard rejected, next.dirty, next.draft != beforeLateEdit, window.containsPane(retryID),
+              (try? String(contentsOf: file, encoding: .utf8)) == beforeLateEdit else { finish(false) }
+        results.append("late_monaco_input_aborts_staged_window_close=true")
+        let preserved = next.draft
+        let written = await withCheckedContinuation { continuation in
+            next.save { continuation.resume(returning: $0) }
+        }
+        guard written, !next.dirty, (try? String(contentsOf: file, encoding: .utf8)) == preserved else { finish(false) }
+        results.append("late_monaco_draft_can_be_saved_after_cancellation=true")
+        window.commitWindowClose = nil
 
         // A minimized window hides Files but still owns its unsaved document.
         let hidden = root.appendingPathComponent("minimized.txt")
@@ -2873,6 +3026,28 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
 
     private var splitRequests = 0
     @objc private func recordSplit() { splitRequests += 1 }
+
+    private func checkSplitGuards(_ window: WorkspaceWindow, _ terminal: TerminalView) {
+        let tab = window.focusedPaneID
+        guard window.window.firstResponder === terminal,
+              case .failure(.missingTarget) = window.splitTerminal(.sideBySide, target: UUID()) else { finish(false) }
+        terminal.setMarkedText("拼", selectedRange: NSRange(location: 1, length: 0),
+                               replacementRange: NSRange(location: NSNotFound, length: 0))
+        guard case .failure(.composition) = window.splitTerminal(.sideBySide, target: tab),
+              terminal.hasMarkedText(), window.activeTerminal === terminal else { finish(false) }
+        terminal.unmarkText()
+
+        // The second split would take a tenth of an already narrow pane.
+        guard case .success(let narrow) = window.splitTerminal(.sideBySide, target: tab, ratio: 0.2, background: true),
+              case .failure(.insufficientSpace) = window.splitTerminal(.sideBySide, target: narrow, ratio: 0.1),
+              window.window.attachedSheet == nil, window.activeTerminal === terminal else { finish(false) }
+        window.renameTab(tab)
+        guard window.window.attachedSheet != nil,
+              case .failure(.dialog) = window.splitTerminal(.stacked, target: tab),
+              window.state.workspaces[0].desks[0].layout.contents.map(\.id) == [tab, narrow],
+              window.focusedPaneID == tab, window.activeTerminal === terminal else { finish(false) }
+        results.append("split_rejection=missingTarget,composition,insufficientSpace,dialog")
+    }
 
     // A background LaunchServices launch or switching applications can leave
     // the WebView as first responder without an active keyboard window.
@@ -3591,8 +3766,8 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
         if arguments.count == 2, arguments[1] == "--visibility-pty" { runVisibilityPTY() }
         let grid = arguments.count == 3 && arguments[2] == "--grid"
         let visibility = arguments.count == 3 && arguments[2] == "--visibility"
-        guard arguments.count == 2 || grid || visibility || (arguments.count == 3 && ["--file-io", "--settings", "--mac-integration", "--config-reload", "--lifetime", "--buttons", "--activity", "--context", "--clear", "--shutdown", "--close-recovery", "--terminal-search", "--closing-edits", "--editor-close", "--sidebar", "--resize", "--resize-split", "--links", "--appearance", "--navigation", "--monaco"].contains(arguments[2])) || (arguments.count == 5 && arguments[2] == "--agents") else {
-            FileHandle.standardError.write(Data("Usage: Nomoo REPORT [--file-io | --settings | --mac-integration | --config-reload | --lifetime | --buttons | --activity | --context | --clear | --shutdown | --close-recovery | --terminal-search | --closing-edits | --editor-close | --links | --appearance | --navigation | --monaco | --sidebar | --resize | --resize-split | --grid | --visibility | --agents CODEX_PATH OPENCODE_PATH]\n".utf8))
+        guard arguments.count == 2 || grid || visibility || (arguments.count == 3 && ["--file-io", "--settings", "--mac-integration", "--config-reload", "--lifetime", "--split-guards", "--buttons", "--activity", "--context", "--clear", "--shutdown", "--close-recovery", "--terminal-search", "--closing-edits", "--editor-close", "--sidebar", "--resize", "--resize-split", "--links", "--appearance", "--navigation", "--monaco"].contains(arguments[2])) || (arguments.count == 5 && arguments[2] == "--agents") else {
+            FileHandle.standardError.write(Data("Usage: Nomoo REPORT [--file-io | --settings | --mac-integration | --config-reload | --lifetime | --split-guards | --buttons | --activity | --context | --clear | --shutdown | --close-recovery | --terminal-search | --closing-edits | --editor-close | --links | --appearance | --navigation | --monaco | --sidebar | --resize | --resize-split | --grid | --visibility | --agents CODEX_PATH OPENCODE_PATH]\n".utf8))
             exit(64)
         }
         let report = URL(fileURLWithPath: arguments[1])
@@ -3605,9 +3780,11 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
         } else if let agentFixture {
             root = agentFixture.root.appendingPathComponent("project", isDirectory: true)
         } else {
-            root = report.deletingLastPathComponent().appendingPathComponent("workspace-smoke-fixture", isDirectory: true)
-            let child = root.appendingPathComponent("child", isDirectory: true)
+            let fixture = report.deletingLastPathComponent().appendingPathComponent("workspace-smoke-fixture", isDirectory: true)
+            let child = fixture.appendingPathComponent("child", isDirectory: true)
             try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+            // Match the file browser's spelling of existing paths, including /private/tmp.
+            root = fixture.standardizedFileURL
             try "NOMOO_TUI_终端\n".write(to: child.appendingPathComponent("nomoo-tui.txt"), atomically: true, encoding: .utf8)
         }
         let app = NSApplication.shared
@@ -3645,11 +3822,15 @@ private extension WorkspaceSmoke {
               let shell = host.activeTerminal, host.window.attachedSheet == nil else { finish(false) }
         await requireKeyWindow(host)
         await waitUntil { shell.foregroundPID != nil }
-        let original = shell.foregroundPID
+        let startupPID = shell.foregroundPID
         let output = folder.appendingPathComponent("arguments.txt")
         shell.send("unset HISTFILE; PS1='nomoo % '; print NOMOO_'READY'")
         shell.submit()
-        await waitUntil { shell.snapshot()?.contains("NOMOO_READY") == true }
+        // The first foreground process can be a launcher. Compare the running shell
+        // across appearance changes only after it has executed our first command.
+        await waitUntil { shell.snapshot()?.contains("NOMOO_READY") == true && shell.foregroundPID != nil }
+        let original = shell.foregroundPID
+        results.append("foreground_changed_before_ready=\(startupPID != original)")
         shell.send("printf '%s\\n' > \(Self.quoteVisibilityShell(output.path)) ")
         shell.insertDroppedPaths(arguments)
         await waitUntil { shell.snapshot()?.contains("你好.swift") == true }
@@ -3681,6 +3862,7 @@ private extension WorkspaceSmoke {
             try data.write(to: renderDir.appendingPathComponent(name + ".png"), options: .atomic)
         }
 
+        await requireKeyWindow(host)
         command("showSettings")
         await waitUntil { NSApp.keyWindow is AuxiliaryWindow }
         guard let settings = NSApp.keyWindow, let content = settings.contentView,
@@ -3709,6 +3891,7 @@ private extension WorkspaceSmoke {
                   host.window.appearance?.name == display.appearance?.name,
                   settings.appearance?.name == display.appearance?.name,
                   shell.foregroundPID == original, host.activeTerminal === shell else {
+                results.append("mode=\(mode) light=\(display.light) main=\(host.window.appearance?.name.rawValue ?? "-") settings=\(settings.appearance?.name.rawValue ?? "-") same_pid=\(shell.foregroundPID == original) same_terminal=\(host.activeTerminal === shell)")
                 results.append("ghostty_error=\(engine.configError ?? "none")"); finish(false)
             }
             try capture(host.window, "workspace-" + mode.rawValue)
@@ -3749,6 +3932,41 @@ private extension WorkspaceSmoke {
             await waitUntil { NSApp.keyWindow is ApplicationHelp }
             guard let panel = NSApp.keyWindow, panel.appearance?.name == WindowGlass.display.appearance?.name else { finish(false) }
             try capture(panel, page)
+            if page == "userGuide" {
+                guard let help = panel as? ApplicationHelp, let content = panel.contentView,
+                      let text = descendant(NSTextView.self, content) else { finish(false) }
+                func externalOption(_ view: NSView) -> NSButton? {
+                    if let button = view as? NSButton,
+                       button.title == localized("Open files externally on ⌘ Click (⇧⌘ Click opens inline)") { return button }
+                    for child in view.subviews {
+                        if let match = externalOption(child) { return match }
+                    }
+                    return nil
+                }
+                guard let settingsView = settings.contentView, let option = externalOption(settingsView) else { finish(false) }
+                let initial = text.string
+                option.performClick(nil)
+                guard host.general.useExternal, text.string != initial else { finish(false) }
+                option.performClick(nil)
+                guard !host.general.useExternal, text.string == initial else { finish(false) }
+                let previous = AppLanguage.current
+                defer { AppLanguage.current = previous }
+                for language in [AppLanguage.english, .chinese] {
+                    AppLanguage.current = language
+                    help.refresh(useExternal: host.general.useExternal)
+                    help.layoutIfNeeded()
+                    guard text.string.contains(language == .english ? "Local privacy" : "本机隐私"),
+                          text.string.contains("nomoo help notify"),
+                          let key = NomooShortcuts.current["showSettings"],
+                          text.string.contains(NomooShortcuts.display(key)),
+                          text.string.contains(localized("Close and restore"))
+                    else { finish(false) }
+                    text.scrollRangeToVisible(NSRange(location: text.string.utf16.count, length: 0))
+                    guard text.visibleRect.maxY >= text.bounds.maxY - 2,
+                          text.visibleRect.width > 0, text.visibleRect.height > 0 else { finish(false) }
+                    try capture(panel, "guide-end-" + language.rawValue)
+                }
+            }
             command("closeFocusedItem")
             await waitUntil { NSApp.keyWindow === host.window }
         }

@@ -4,6 +4,16 @@ English · [简体中文](zh-CN/Packaging.md) · [Documentation](README.md)
 
 [Development guide](DEVELOPMENT.md) · [Signing and releasing on GitHub](RELEASING.md) · [Routine tests](../Tests/README.md)
 
+## Installing Nomoo
+
+On an Apple Silicon Mac running macOS 14 or later, open [Releases](https://github.com/Yunie9/Nomoo/releases) and expand **Assets** for the version you want. If you only see **Source code** archives, follow the [source build](#standard-xcode-build) below.
+
+1. Download the `Nomoo-…-arm64.zip` app and its matching `.zip.sha256` file into an empty folder. Keep their original names.
+2. In Terminal, change to that folder and run `shasum -a 256 -c Nomoo-*-arm64.zip.sha256`. Proceed only if the expected ZIP is listed with `OK`.
+3. Unzip the archive, drag **Nomoo.app** into **Applications** and open it from there. If replacing a previous copy, [back up your data first](#upgrading-rolling-back-and-uninstalling).
+
+**First launch.** Ad-hoc builds have no Apple notarization or verified publisher identity. A checksum checks the download against the published file. If macOS blocks launch, review [Apple’s guidance](https://support.apple.com/en-us/102445). Only if you trust the source and have verified the file, use **System Settings → Privacy & Security → Open Anyway** if available. Keep Gatekeeper enabled.
+
 ## Standard Xcode build
 
 Nomoo targets macOS 14 or later. The standard build requires full Xcode with Swift 6, the Metal Toolchain, Python 3.9 or later and Zig 0.17.0. You can set `DEVELOPER_DIR` and `NOMOO_ZIG` for a single command without changing your system defaults. The first build downloads the pinned Ghostty source, Zig dependencies and SwiftPM dependencies. The repository includes the generated editor assets, so packaging works without Node.js.
@@ -43,11 +53,11 @@ By default, the Help menu links to the project home, releases and issue tracker 
 
 ## Packaging a release
 
-Start with a clean checkout of the release commit on a Mac with full Xcode and the Metal Toolchain. Prepare a Developer ID Application signing identity and a Keychain profile for [Apple's notarization tools](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution/). Set `NOMOO_SIGN_IDENTITY` to the full identity name and `NOMOO_NOTARY_PROFILE` to the Keychain profile name. If using dedicated keychains, set `NOMOO_SIGN_KEYCHAIN` and `NOMOO_NOTARY_KEYCHAIN` to their respective paths. Keep passwords and private keys out of the repository.
+From a clean release checkout with Xcode and Metal, run `sh scripts/package.sh --check-release`, then `sh scripts/package.sh --release`. The default `NOMOO_RELEASE_SIGNING=adhoc` signs the CLI and app locally, verifies both after extraction and records the mode in `BuildInfo.txt`. It uses no Apple credentials and leaves Nomoo Dev untouched.
 
-1. Run `sh scripts/package.sh --check-release` for local checks. This step uploads no files and cannot validate your notarization credentials.
-2. When ready to submit the build to Apple, run `sh scripts/package.sh --release`. The script uses the standard upstream build, then signs the CLI and the app in that order with the Hardened Runtime and secure timestamps. It submits the build for notarization, waits for the result, staples the ticket and creates a fresh ZIP. It extracts the archive to verify the signatures, ticket, Gatekeeper assessment, versions, CLI and third-party resources. A failure leaves the development build unchanged and no GitHub Release is published.
-3. Manually review the fonts, engine and notices in the final package. Download the ZIP from the actual download URL, keep the quarantine attribute and drag the app into Applications in a clean user account. Test first launch, notification permissions, opening files from Finder, the CLI, upgrades, restoring after quit and rollback. Publish the download for that architecture only after these checks pass.
+For optional Apple notarization, export `NOMOO_RELEASE_SIGNING=developer-id` before both commands. Set `NOMOO_SIGN_IDENTITY` to the full Developer ID Application identity and `NOMOO_NOTARY_PROFILE` to a notarytool profile. Dedicated keychains can be selected with `NOMOO_SIGN_KEYCHAIN` and `NOMOO_NOTARY_KEYCHAIN`. Only this mode submits the app to Apple, staples the ticket and checks Gatekeeper. A failed submission stops packaging.
+
+Manually review the fonts, engine and notices in the final package. Download the ZIP from the actual download URL, keep the quarantine attribute and drag the app into Applications in a clean user account. Test first launch, notification permissions, opening files from Finder, the CLI, upgrades, restoring after quit and rollback. Publish the download for that architecture only after these checks pass.
 
 ## Upgrading, rolling back and uninstalling
 
@@ -87,9 +97,9 @@ Local packaging creates a separate directory under `.build/releases/` containing
 | `NomooMarkdown.html`, `MarkdownNotices.txt` | Verify the offline [Milkdown assets](../Build/Markdown/README.md) and notices for the bundled modules. |
 | `Ghostty-LICENSE`, `Ghostty-Third-Party/` | Check the Ghostty license in every package. For the pinned upstream version, also verify the engine and font notice inventory. An arm64 candidate matching the archive digest and build conditions includes the [audit record](../third-party/Ghostty-1.4.0-arm64-candidate-audit.md). |
 
-Before public distribution, review the libraries actually linked, icon glyph attribution and trademarks, distribution signatures and notarization. The [Nerd Fonts 3.4.0 audit](https://github.com/ryanoasis/nerd-fonts/blob/v3.4.0/license-audit.md) lists Font Logos as Unlicensed. After verifying the font version, the project added the [original Font Logos 1.3.0 license](../third-party/ghostty-1.4.0/FontLogos-LICENSE.txt). See the [Ghostty third-party inventory](../third-party/ghostty-1.4.0/README.md) for sources and the scope of verification. A build marked `ghostty.notice_scope=base-license` lacks a matching full inventory for its engine. Use it only for local comparisons.
+Before public distribution, review the libraries actually linked, icon glyph attribution and trademarks, signatures and any notarization. The [Nerd Fonts 3.4.0 audit](https://github.com/ryanoasis/nerd-fonts/blob/v3.4.0/license-audit.md) lists Font Logos as Unlicensed. After verifying the font version, the project added the [original Font Logos 1.3.0 license](../third-party/ghostty-1.4.0/FontLogos-LICENSE.txt). See the [Ghostty third-party inventory](../third-party/ghostty-1.4.0/README.md) for sources and the scope of verification. A build marked `ghostty.notice_scope=base-license` lacks a matching full inventory for its engine. Use it only for local comparisons.
 
-Run the [archive verifier](../scripts/verify-package.py) from the matching source checkout. Keep the ZIP, `.zip.sha256` and `BuildInfo.txt` together. It never runs an executable from the archive. Release checks also use Stapler and Gatekeeper.
+Run the [archive verifier](../scripts/verify-package.py) from the matching source checkout. Keep the ZIP, `.zip.sha256` and `BuildInfo.txt` together. It never runs an executable from the archive. Developer ID checks also use Stapler and Gatekeeper.
 
 ```sh
 python3 -I scripts/verify-package.py .build/releases/Nomoo-latest-dev/*.zip

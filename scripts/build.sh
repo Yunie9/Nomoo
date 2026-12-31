@@ -54,6 +54,7 @@ else
     sh scripts/build-cli.sh Release
     install -d "$app/Contents/Helpers"
     install -m 0755 .build/xcode-cli/Release/nomoo "$app/Contents/Helpers/nomoo"
+    ln -sf nomoo "$app/Contents/Helpers/nomoo-dev"
     cp benchmarks/history.sh "$resources/"
     entry=Sources/main.swift
 fi

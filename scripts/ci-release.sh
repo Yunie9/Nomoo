@@ -3,6 +3,7 @@
 set -eu
 [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] ||
     { echo 'For local signing use sh scripts/package.sh --release.' >&2; exit 1; }
+test "${NOMOO_RELEASE_SIGNING:-}" = developer-id || exit 2
 : "${NOMOO_RELEASE_STAGE:?Run the unsigned assembly step first}"
 : "${RUNNER_TEMP:?Missing runner temporary directory}"
 : "${NOMOO_P12_BASE64:?Set the base64 Developer ID Application PKCS#12 export}"

@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="#安装">安装</a> ·
   <a href="#构建与启动">构建</a> ·
   <a href="#试试夜航手记">示例</a> ·
   <a href="CLI.md">CLI</a> ·
@@ -35,11 +36,20 @@
 
 Nomoo 使用 Swift、AppKit 和 GhosttyKit 构建。永久免费、开源、离线可用，无需注册，没有订阅和遥测。
 
-## 构建与启动
+## 安装
 
 **Apple Silicon · macOS 14 及以上**
 
-在[发布页](https://github.com/Yunie9/Nomoo/releases)查看是否提供[应用安装包](Packaging.md#安装-nomoo)。如果该版本仅提供源码，或你想参与开发，可按下文构建 **Nomoo Dev**。它使用独立的设置和工作区。
+使用 Homebrew 安装 Nomoo 和配套的 `nomoo` 命令行工具。
+
+```sh
+brew install --cask yunie9/tap/nomoo
+open -a Nomoo
+```
+
+也可以直接[下载 ZIP 安装包](https://github.com/Yunie9/Nomoo/releases/latest)。应用采用 Ad-hoc 签名，未经 Apple 公证。如果 macOS 拦截启动，请查看[首次打开说明](Packaging.md#安装-nomoo)。
+
+## 构建与启动
 
 按[开发指南](DEVELOPMENT.md#构建应用)选用完整版 Xcode（含 Swift 6 和 Metal Toolchain），并准备 Zig 0.17.0 和 Python 3.9 或更高版本。首次构建需要联网下载依赖。
 

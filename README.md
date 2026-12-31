@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="#install">Install</a> ·
   <a href="#build-and-run">Build</a> ·
   <a href="#try-nightfall">Demo</a> ·
   <a href="docs/CLI.md">CLI</a> ·
@@ -35,11 +36,20 @@ Start Codex or OpenCode just as you do today, with your own settings and approva
 
 Nomoo is built with Swift, AppKit and GhosttyKit. It's free, open source and works offline, with no accounts, subscriptions or telemetry.
 
-## Build and run
+## Install
 
 **Apple Silicon · macOS 14 or later**
 
-Check [Releases](https://github.com/Yunie9/Nomoo/releases) for an [app download](docs/Packaging.md#installing-nomoo). For source-only releases or development, build **Nomoo Dev** below. It uses separate settings and Workspaces.
+Install Nomoo and the `nomoo` CLI with Homebrew.
+
+```sh
+brew install --cask yunie9/tap/nomoo
+open -a Nomoo
+```
+
+You can also [download the ZIP](https://github.com/Yunie9/Nomoo/releases/latest). The app is ad-hoc signed and has no Apple notarization. If macOS blocks it, see [first-launch instructions](docs/Packaging.md#installing-nomoo).
+
+## Build and run
 
 [Select full Xcode](docs/DEVELOPMENT.md#build-the-application) with Swift 6 and the Metal Toolchain. You'll also need Zig 0.17.0 and Python 3.9+. The first build downloads dependencies.
 

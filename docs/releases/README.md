@@ -6,10 +6,11 @@ Each directory is named after a Git tag, including the leading `v`. GitHub displ
 
 | Version | English | 简体中文 |
 | --- | --- | --- |
+| v0.1.1 | [Tab moves and file tools](v0.1.1/en.md) | [标签移动与文件工具](v0.1.1/zh-CN.md) |
 | v0.1.0 | [First stable release](v0.1.0/en.md) | [首个正式版](v0.1.0/zh-CN.md) |
 | v0.1.0-alpha.1 | [First source preview](v0.1.0-alpha.1/en.md) | [首个源码预览版](v0.1.0-alpha.1/zh-CN.md) |
 
-The first stable release is `v0.1.0`. Reserve subsequent `v0.1.x` releases for bug fixes only. The release script requires a version higher than the highest valid release tag on origin.
+The first stable release is `v0.1.0`. Before `v1.0.0`, patch releases can include new features. From `v1.0.0` onward, reserve patch releases for bug fixes. The release script requires a version higher than the highest valid release tag on origin.
 
 ## Prepare a release
 
@@ -17,7 +18,7 @@ Fetch tags in a full clone and generate a draft for the next version. For exampl
 
 ```sh
 git fetch origin --tags
-./scripts/release.sh 0.1.1 --draft-notes
+./scripts/release.sh 0.1.2 --draft-notes
 ```
 
 The command groups non-merge commits since the previous reachable stable tag and links them in both languages. Prereleases start at the preceding reachable version. It adds entries to both indexes and changelogs and prints commit subjects only in the terminal. Rewrite the list for users, complete the installation, upgrade and changelog sections, then remove `<!-- NOMOO-DRAFT -->` from both notes after review. The command refuses an existing version directory and never commits or pushes.
@@ -28,14 +29,14 @@ The command groups non-merge commits since the previous reachable stable tag and
 4. Start the English file with the following line, substituting the new tag in both places. Link back with `[English](en.md)` in Chinese.
 
 ```md
-[简体中文](https://github.com/Yunie9/Nomoo/blob/v0.1.1/docs/releases/v0.1.1/zh-CN.md)
+[简体中文](https://github.com/Yunie9/Nomoo/blob/v0.1.2/docs/releases/v0.1.2/zh-CN.md)
 ```
 
 ## Run from the repository root
 
 ```sh
-./scripts/release.sh 0.1.1 --dry-run
-./scripts/release.sh 0.1.1
+./scripts/release.sh 0.1.2 --dry-run
+./scripts/release.sh 0.1.2
 ```
 
 The dry run contacts origin and checks the notes, working tree, tag availability and static project checks. It never signs, commits or pushes. The second command updates the app version, increments the build number, commits only release files, signs the tag and pushes main and the tag atomically.

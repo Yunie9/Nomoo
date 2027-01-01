@@ -6,10 +6,11 @@
 
 | 版本 | 简体中文 | English |
 | --- | --- | --- |
+| v0.1.1 | [标签移动与文件工具](v0.1.1/zh-CN.md) | [Tab moves and file tools](v0.1.1/en.md) |
 | v0.1.0 | [首个正式版](v0.1.0/zh-CN.md) | [First stable release](v0.1.0/en.md) |
 | v0.1.0-alpha.1 | [首个源码预览版](v0.1.0-alpha.1/zh-CN.md) | [First source preview](v0.1.0-alpha.1/en.md) |
 
-首个正式版为 `v0.1.0`。后续 `v0.1.x` 仅用于缺陷修复。发布脚本要求版本高于远端已有的最高有效版本标签。
+首个正式版为 `v0.1.0`。在 `v1.0.0` 之前，补丁版本可以引入新功能。从 `v1.0.0` 起，补丁版本仅修复缺陷。发布脚本要求版本高于远端已有的最高有效版本标签。
 
 ## 准备版本
 
@@ -17,7 +18,7 @@
 
 ```sh
 git fetch origin --tags
-./scripts/release.sh 0.1.1 --draft-notes
+./scripts/release.sh 0.1.2 --draft-notes
 ```
 
 命令根据上个可达的正式标签以来的非合并提交生成双语分类及提交链接，同步插入两份索引和更新记录入口。预发布版从上一个可达版本起算。提交标题仅在终端显示。将分类清单改写为面向用户的说明，补全安装、升级和变更记录，审阅后删除两份说明中的 `<!-- NOMOO-DRAFT -->`。命令不会覆盖已有版本目录、提交或推送。
@@ -28,14 +29,14 @@ git fetch origin --tags
 4. 英文稿以下面这行开头，两处版本号都要替换。中文稿用 `[English](en.md)` 链接回英文稿。
 
 ```md
-[简体中文](https://github.com/Yunie9/Nomoo/blob/v0.1.1/docs/releases/v0.1.1/zh-CN.md)
+[简体中文](https://github.com/Yunie9/Nomoo/blob/v0.1.2/docs/releases/v0.1.2/zh-CN.md)
 ```
 
 ## 在仓库根目录执行
 
 ```sh
-./scripts/release.sh 0.1.1 --dry-run
-./scripts/release.sh 0.1.1
+./scripts/release.sh 0.1.2 --dry-run
+./scripts/release.sh 0.1.2
 ```
 
 第一条命令会访问 origin，检查双语说明、工作区、标签可用性并执行项目静态检查。预演不会签名、提交或推送。第二条命令更新应用版本号、递增构建号、仅提交发布相关文件、签署标签，最后将 main 和标签一起原子推送。

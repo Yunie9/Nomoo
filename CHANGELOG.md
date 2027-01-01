@@ -2,6 +2,30 @@
 
 English · [简体中文](docs/zh-CN/CHANGELOG.md) · [Documentation](docs/README.md)
 
+## 0.1.1
+
+[Release notes](docs/releases/v0.1.1/en.md)
+
+### Workspaces and tabs
+
+- Drag empty space at the top of the window to move it. A focused tab can now be dragged directly. Tabs adapt to their titles, with horizontal scrolling, automatic scrolling near the edges and a dropdown for crowded panes.
+- Reorder Workspaces, move Desks and tabs across Workspaces and insert tabs at a specific position. Drop in the center of a pane to merge or at an edge to split. Insertion lines and highlighted regions show the destination.
+- Drop a tab below the sidebar list to create a Desk in its original Workspace. Double-click the same space to add a Desk to the last Workspace. Moving the last item out removes the empty Desk or Workspace without archiving it.
+- Click a Workspace or Desk to select it, double-click to also expand or collapse it, or click the arrow without changing selection. Rename from the context menu or pencil button.
+
+### Files and Activity
+
+- Move either floating panel into a tab with its current search. Tool tabs support splits, moves and restoration. The current Files directory is used when inheriting a folder for a split, exporting layouts and restoring tabs.
+- Selecting an item shows details without loading its contents. Panes narrower than 600 pt hide details and restore your preference when widened. Search results separate names and directories to prevent overlap. Single-folder and multi-project searches exclude ancestor names outside the scope.
+- Search for dotfiles such as `.env` and `.gitignore` and files inside hidden directories such as `.github`.
+- Select multiple items in the tree, search results or recent files. Copy names or paths, rename one item, or confirm a move to the Trash. Affected file lists and recent paths update after the change.
+
+### Terminal and automation
+
+- Paste files from Finder as individually quoted paths. Pasting an image inserts a temporary file path. Nomoo cleans up temporary images on normal quit.
+- Open a folder or jump to a file in the foreground with `nomoo DIR` or `nomoo FILE[:LINE]`. Layout templates and the CLI recognize `files` and `activity` tabs, which start no terminal session.
+- Generate bilingual release drafts and verify public release assets before updating the Homebrew cask. Example links in the release index no longer block drafting that version.
+
 ## 0.1.0
 
 [Release notes](docs/releases/v0.1.0/en.md)

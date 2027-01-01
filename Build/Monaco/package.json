@@ -2,9 +2,9 @@
   "name": "nomoo-monaco",
   "private": true,
   "dependencies": {
-    "dompurify": "3.4.8",
+    "dompurify": "3.5.2",
     "esbuild": "0.28.2",
-    "marked": "14.0.0",
-    "monaco-editor": "0.56.0"
+    "marked": "18.4.5",
+    "monaco-editor": "0.58.0"
   }
 }

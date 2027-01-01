@@ -47,8 +47,7 @@ final class WorkspaceSidebar: NSObject, NSTableViewDataSource, NSTableViewDelega
     let sidebar = NSScrollView()
     private(set) var rows: [SidebarRow] = []
     private var syncingSelection = false
-    private var pendingFold: DispatchWorkItem?
-    private var selectedAtMouseDown: UUID?
+    private var doubleClickTarget: UUID?
 
     init(owner: WorkspaceWindow) {
         self.owner = owner
@@ -75,12 +74,15 @@ final class WorkspaceSidebar: NSObject, NSTableViewDataSource, NSTableViewDelega
         list.target = self
         list.willClick = { [weak self] index, count in
             guard let self else { return }
-            self.pendingFold?.cancel()
             guard count == 1 else { return }
-            self.selectedAtMouseDown = nil
+            self.doubleClickTarget = nil
             guard self.rows.indices.contains(index) else { return }
             let row = self.rows[index]
-            if row.active || row.id == self.owner.focusedPaneID { self.selectedAtMouseDown = row.id }
+            if row.isWorkspace || row.isDesk || row.id == self.owner.focusedPaneID { self.doubleClickTarget = row.id }
+        }
+        list.doubleClickBlank = { [weak owner] in
+            guard let owner, owner.acceptsTabDrag, let last = owner.state.workspaces.last else { return }
+            owner.addChild(to: last.id)
         }
         list.action = #selector(clickSidebarRow)
         list.doubleAction = #selector(doubleClickSidebarRow)
@@ -88,11 +90,6 @@ final class WorkspaceSidebar: NSObject, NSTableViewDataSource, NSTableViewDelega
             guard let self, self.rows.indices.contains(index) else { return nil }
             return self.owner.itemMenu(self.rows[index].id)
         }
-    }
-
-    func cancelFold() {
-        pendingFold?.cancel()
-        pendingFold = nil
     }
 
     func invalidate() { rows.removeAll() }
@@ -103,7 +100,7 @@ final class WorkspaceSidebar: NSObject, NSTableViewDataSource, NSTableViewDelega
         let previousRows = rows
         rows = snapshot.rows
         if previousRows.count != rows.count ||
-            zip(previousRows, rows).contains(where: { $0.isDesk != $1.isDesk }) {
+            zip(previousRows, rows).contains(where: { $0.isDesk != $1.isDesk || $0.isWorkspace != $1.isWorkspace }) {
             list.reloadData()
         } else {
             var changed = IndexSet()
@@ -144,24 +141,17 @@ final class WorkspaceSidebar: NSObject, NSTableViewDataSource, NSTableViewDelega
 
     @objc private func clickSidebarRow() {
         owner.restoreSidebarFocus()
-        guard rows.indices.contains(list.clickedRow) else { return }
-        let row = rows[list.clickedRow]
-        guard case .workspace = row.kind, selectedAtMouseDown == row.id else { return }
-        // Selection is immediate. Only folding waits for the system double-click interval.
-        let fold = DispatchWorkItem { [weak self] in
-            guard let self, !self.owner.shutdownPending, self.owner.state.selectedWorkspace == row.id,
-                  self.owner.window.attachedSheet == nil else { return }
-            self.owner.toggleBranch(row.id)
-        }
-        pendingFold = fold
-        DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: fold)
     }
 
     @objc private func doubleClickSidebarRow() {
-        pendingFold?.cancel()
         guard rows.indices.contains(list.clickedRow) else { return }
-        let id = rows[list.clickedRow].id
-        if selectedAtMouseDown == id { owner.renameTab(id) }
+        let item = rows[list.clickedRow]
+        guard doubleClickTarget == item.id else { return }
+        if case .tab = item.kind {
+            owner.renameTab(item.id)
+        } else if item.active {
+            toggleDisclosure(item)
+        }
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -369,6 +359,7 @@ final class WorkspaceSidebar: NSObject, NSTableViewDataSource, NSTableViewDelega
                 action = localized(expanded ? "Collapse" : "Expand")
             }
             let toggle = button(expanded ? "chevron.down" : "chevron.right", action, #selector(toggleRow(_:)))
+            toggle.heightAnchor.constraint(equalToConstant: 20).isActive = true
             addLeadingControl(toggle)
             cell.disclosure = toggle
             if item.isDesk { actions.append(toggle) }
@@ -408,6 +399,7 @@ final class WorkspaceSidebar: NSObject, NSTableViewDataSource, NSTableViewDelega
                 .foregroundColor: NSColor.secondaryLabelColor
             ])
             count.widthAnchor.constraint(greaterThanOrEqualToConstant: 20).isActive = true
+            count.heightAnchor.constraint(equalToConstant: 20).isActive = true
             count.setContentCompressionResistancePriority(.required, for: .horizontal)
             cell.regularTabsButton = count
             cell.fullActionsWidth += max(20, count.intrinsicContentSize.width) + 4
@@ -437,6 +429,10 @@ final class WorkspaceSidebar: NSObject, NSTableViewDataSource, NSTableViewDelega
 
     @objc private func toggleRow(_ sender: NSButton) {
         guard let item = sidebarItem(sender) else { return }
+        toggleDisclosure(item)
+    }
+
+    private func toggleDisclosure(_ item: SidebarRow) {
         if item.isDesk { owner.toggleDesk(item.id, .disclosure) }
         else { owner.toggleBranch(item.id) }
     }
@@ -471,15 +467,72 @@ final class WorkspaceSidebar: NSObject, NSTableViewDataSource, NSTableViewDelega
         owner.closeItem(item.id)
     }
 
-    private func deskDrop(_ info: NSDraggingInfo, row: Int) -> (workspace: Int, source: Int, target: Int)? {
-        guard info.draggingSource as? NSTableView === list, rows.indices.contains(row), rows[row].isDesk,
+    struct Reorder {
+        enum Move {
+            case workspace(from: Int, to: Int)
+            case desk(id: UUID, workspace: UUID, index: Int)
+        }
+        let move: Move
+        let insertion: Int
+        var onHeading = false
+    }
+
+    func apply(_ drop: Reorder) -> Bool {
+        switch drop.move {
+        case let .workspace(from, to):
+            owner.reorderWorkspace(from: from, to: to)
+            return true
+        case let .desk(id, workspace, index):
+            return owner.moveDesk(id, to: workspace, at: index)
+        }
+    }
+
+    // AppKit passes the adjusted insertion row back to acceptDrop. Resolve
+    // both preview and commit from the pointer, including expanded children.
+    private func reorder(_ info: NSDraggingInfo) -> Reorder? {
+        guard info.draggingSource as? NSTableView === list,
               let raw = info.draggingPasteboard.string(forType: owner.dragType), let id = UUID(uuidString: raw) else { return nil }
+        let point = list.convert(info.draggingLocation, from: nil)
+        if list.isBelowRows(point) { return reorder(id, row: rows.count - 1, after: true) }
+        let row = list.row(at: point)
+        guard rows.indices.contains(row) else { return nil }
+        let rect = list.rect(ofRow: row)
+        return reorder(id, row: row, after: point.y >= rect.midY + groupSpacing(before: row) / 2)
+    }
+
+    func reorder(_ id: UUID, row: Int, after: Bool) -> Reorder? {
+        guard rows.indices.contains(row), owner.acceptsTabDrag else { return nil }
         let w = rows[row].workspace
-        guard owner.state.workspaces.indices.contains(w) else { return nil }
-        let desks = owner.state.workspaces[w].desks
-        guard let source = desks.firstIndex(where: { $0.id == id }),
-              let target = desks.firstIndex(where: { $0.id == rows[row].id }), source != target else { return nil }
-        return (w, source, target)
+        let workspaces = owner.state.workspaces
+        guard workspaces.indices.contains(w) else { return nil }
+
+        // Discount the source only when it belongs to the destination list.
+        func position(source: Int?, group: Int, header: Int, end: Int, move: (Int) -> Reorder.Move) -> Reorder? {
+            let below = row > header || after
+            var index = group + (below ? 1 : 0)
+            if let source, source < index { index -= 1 }
+            guard source != index else { return nil }
+            return Reorder(move: move(index), insertion: below ? end : header)
+        }
+        if let source = workspaces.firstIndex(where: { $0.id == id }) {
+            guard let header = rows[...row].lastIndex(where: { $0.isWorkspace }) else { return nil }
+            let end = rows[(row + 1)...].firstIndex { $0.isWorkspace } ?? rows.count
+            return position(source: source, group: w, header: header, end: end) { .workspace(from: source, to: $0) }
+        }
+        let desks = workspaces[w].desks
+        let source = desks.firstIndex(where: { $0.id == id })
+        guard source != nil || workspaces.contains(where: { $0.desks.contains(where: { $0.id == id }) }) else { return nil }
+        if rows[row].isWorkspace {
+            guard source == nil else { return nil }
+            return Reorder(move: .desk(id: id, workspace: workspaces[w].id, index: desks.count),
+                           insertion: row, onHeading: true)
+        }
+        guard let header = rows[...row].lastIndex(where: { $0.isDesk }),
+              let target = desks.firstIndex(where: { $0.id == rows[header].id }) else { return nil }
+        let end = rows[(row + 1)...].firstIndex { $0.isWorkspace || $0.isDesk } ?? rows.count
+        return position(source: source, group: target, header: header, end: end) {
+            .desk(id: id, workspace: workspaces[w].id, index: $0)
+        }
     }
 
     func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
@@ -490,36 +543,70 @@ final class WorkspaceSidebar: NSObject, NSTableViewDataSource, NSTableViewDelega
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
         guard rows.indices.contains(row) else { return nil }
-        if case .workspace = rows[row].kind { return nil }
         let id = rows[row].id
         let item = NSPasteboardItem()
         item.setString(id.uuidString, forType: owner.dragType)
         return item
     }
 
+    enum TabDrop: Equatable {
+        case newDesk
+        case existing(row: Int, target: UUID)
+    }
+
+    func tabDrop(_ source: UUID, at point: NSPoint) -> TabDrop? {
+        if list.isBelowRows(point) {
+            return owner.canDetachTab(source) ? .newDesk : nil
+        }
+        let row = list.row(at: point)
+        guard let target = tabTarget(for: source, row: row) else { return nil }
+        return .existing(row: row, target: target)
+    }
+
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                    proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
-        if deskDrop(info, row: row) == nil {
-            guard tabDrop(info, row: row) != nil else { return [] }
-        }
-        tableView.setDropRow(row, dropOperation: .on)
+        if let source = owner.dragSource(info) {
+            let drop = tabDrop(source, at: list.convert(info.draggingLocation, from: nil))
+            list.showNewDeskDrop = drop == .newDesk
+            switch drop {
+            case .newDesk: tableView.setDropRow(rows.count, dropOperation: .above)
+            case let .existing(index, _): tableView.setDropRow(index, dropOperation: .on)
+            case nil: return []
+            }
+        } else if let drop = reorder(info) {
+            tableView.setDropRow(drop.insertion, dropOperation: drop.onHeading ? .on : .above)
+        } else { return [] }
         return .move
     }
 
-    private func tabDrop(_ info: NSDraggingInfo, row: Int) -> (source: UUID, target: UUID)? {
-        guard rows.indices.contains(row), rows[row].isDesk, let workspace = owner.state.workspaces.first(where: { $0.id == owner.state.selectedWorkspace }),
-              let destination = workspace.desks.first(where: { $0.id == rows[row].id }),
-              destination.id != workspace.selectedDesk, let source = owner.dragSource(info, onto: destination.focus) else { return nil }
-        return (source, destination.focus)
+    func tabTarget(for source: UUID, row: Int) -> UUID? {
+        guard rows.indices.contains(row), owner.acceptsTabDrag else { return nil }
+        let item = rows[row]
+        guard owner.state.workspaces.indices.contains(item.workspace) else { return nil }
+        let workspace = owner.state.workspaces[item.workspace]
+        if case .tab = item.kind {
+            guard let desk = workspace.desks.first(where: { $0.layout.tab(item.id) != nil }),
+                  desk.layout.containing(item.id)?.tabs.contains(where: { $0.id == source }) == false else { return nil }
+            return item.id
+        }
+        let desk = item.isWorkspace ? workspace.selectedDesk : item.id
+        guard let destination = workspace.desks.first(where: { $0.id == desk }),
+              destination.layout.tab(source) == nil else { return nil }
+        return destination.focus
     }
 
     func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
                    dropOperation: NSTableView.DropOperation) -> Bool {
-        if let tab = tabDrop(info, row: row) {
-            return owner.move(tab.source, beside: tab.target, axis: .sideBySide, merge: true)
+        list.showNewDeskDrop = false
+        if let source = owner.dragSource(info) {
+            switch tabDrop(source, at: list.convert(info.draggingLocation, from: nil)) {
+            case .newDesk: return owner.detachTabToNewDesk(source)
+            case let .existing(_, target):
+                return owner.move(source, beside: target, axis: .sideBySide, merge: true, dragging: true)
+            case nil: return false
+            }
         }
-        guard let drop = deskDrop(info, row: row) else { return false }
-        owner.reorderDesk(in: drop.workspace, from: drop.source, to: drop.target)
-        return true
+        guard let drop = reorder(info) else { return false }
+        return apply(drop)
     }
 }

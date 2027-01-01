@@ -10,12 +10,14 @@
 |---|---|---|
 | 持续操作终端、阅读或编辑文件 | Desk 内的 Tab，可移动、分屏 | [WorkspaceWindow](../../Sources/WorkspaceWindow.swift)、[DocumentPane](../../Sources/DocumentPane.swift) |
 | 查找终端内容 | 当前终端内的搜索栏，窄分屏下分两行 | [TerminalSearch](../../Sources/TerminalSearch.swift) |
-| 浏览目录、快速打开、查找最近文件 | 统一的文件面板（Files），共用查询、选择和预览 | [FileToolsController](../../Sources/FileToolsController.swift)、[FileSearch](../../Sources/FileSearch.swift) |
+| 浏览目录、快速打开、查找最近文件 | 统一的文件面板（Files），共用查询、选择和文件详情 | [FileToolsController](../../Sources/FileToolsController.swift)、[FileSearch](../../Sources/FileSearch.swift) |
 | 选择并执行命令 | 附着到当前窗口的命令面板 | [QuickNavigation](../../Sources/QuickNavigation.swift) |
 | 处理通知和状态 | 按需打开的辅助窗口，使用原生标题栏和关闭按钮。⌘W 或 Esc 关闭并恢复原焦点，跳转后聚焦目标 | [ActivityPanel](../../Sources/ActivityPanel.swift) |
 | 管理设置、工作区历史，查看使用指南 | 辅助窗口 | [AppearanceSettings](../../Sources/AppearanceSettings.swift)、[WorkspaceHistoryWindow](../../Sources/WorkspaceHistoryWindow.swift)、[ApplicationHelp](../../Sources/ApplicationHelp.swift) |
 | 输入简短内容、确认操作或提示错误 | 优先附着到所属窗口的 sheet | [NomooAlert](../../Sources/WindowGlass.swift)，错误使用 NomooAlert.reporting |
 | 选择文件、目录、颜色或目标应用 | macOS 系统选择器 | 保留系统材质、键盘行为与权限提示 |
+
+文件和活动面板默认使用辅助窗口。用户可以选择「在标签页中打开」。工具标签共用面板内容，遵循普通标签的布局、聚焦和关闭规则。点击外部或跳转时保留标签。
 
 活动、工作区历史和文件面板均非模态。点击窗外直接关闭，点击事件继续送达目标，关闭时不抢回原焦点。子窗口和确认表单不触发外部关闭，未保存的编辑仍需确认。Esc 和 ⌘W 关闭后恢复原焦点。
 
@@ -26,7 +28,7 @@
 - 「设置 → 外观」（Settings → Appearance）统一控制配色。[`settings.jsonc`](CONFIGURATION.md#数据目录) 的 `appearance.colorMode` 支持 `dark` 深色（Dark，默认）、`light` 浅色（Light）和 `system` 跟随系统（Follow System）。主窗口、辅助窗口、终端、Monaco、Markdown 和 HTML 预览应同步响应。
 - macOS 开启「降低透明度」（Reduce Transparency）或「增强对比度」（Increase Contrast）时，使用不透明背景，停用壁纸、模糊和染色。通过 `WindowGlass.display` 统一处理，保留用户的玻璃配置。文字、图标和选中态使用语义色，避免假设背景始终为深色。
 - 每个窗口一层连续背景，覆盖标题栏、四角和内容。主窗口沿用 WorkspaceContentView 的 WindowGlass。辅助窗口设置好最终 contentView 后调用一次 `WindowGlass.install(in:)`。刷新列表、切换页面时只替换业务内容，保留背景。
-- 自绘窗口使用 `.fullSizeContentView`，标题栏透明、无额外横线。背景铺满 bounds，普通正文对齐 `safeAreaLayoutGuide`。仅有意合并顶栏的工具区可进入标题区，必须避开红绿灯。主窗口保持侧栏顶部空白区拖窗，Tab 拖动用于布局。收起侧栏时同时隐藏顶部按钮、悬浮响应区和拖窗区域。单栏与分屏的标签栏仅为窗口控制按钮留出空间。
+- 自绘窗口使用 `.fullSizeContentView`，标题栏透明、无额外横线。背景铺满 bounds，普通正文对齐 `safeAreaLayoutGuide`。仅有意合并顶栏的工具区可进入标题区，必须避开红绿灯。主窗口顶部空白区域均可拖动窗口，包括顶排标签栏的空隙。拖动标签用于调整布局。收起侧栏时隐藏侧栏按钮和悬浮响应区，保留顶部空白区域的拖窗能力。单栏与分屏的标签栏仅为窗口控制按钮留出空间。
 - 窗口透明度、窗口模糊、背景图、图片透明度、图片模糊和染色统一响应设置预览与配置重载。无背景图时仍支持独立窗口透明度和模糊。禁止另设页面主题、硬编码壁纸、整页纯色遮罩以及每行、每个 Tab 各自模糊。
 - 表格、滚动容器、文本宿主和 WebView 默认透出共用背景。使用细分隔线、留白和低透明度高亮区分层级。系统输入框、按钮、原生焦点环可保留控件自身材质。遵循系统辅助功能设置，优先保证对比度与键盘可见性。
 - 窗口只在需要时创建，复用已解码的背景图。关闭后释放短期视图、搜索任务和观察关系。状态更新不创建终端或 WebView，调色不重启会话、不重置滚动位置。
@@ -90,7 +92,7 @@ panel.present(from: NSApp.keyWindow)
 | 操作 | 鼠标 | 当前 Desk 默认快捷键 |
 |---|---|---|
 | 显示或隐藏普通标签页 | 标题右侧点击 `+N` 显示全部，原位点击 `−N` 隐藏普通标签页。Desk 收起或普通标签页数量为零时不显示按钮 | ⌃⌘]（`toggleDesk`），有普通标签页时可用，收起时直接展开全部 |
-| 整组收起或展开 | 悬停后点击 Desk 左侧箭头 | ⌃⌥⌘]（`toggleDeskDisclosure`） |
+| 整组收起或展开 | 双击 Desk 标题会同时选中该 Desk，点击左侧箭头则保留当前选择 | ⌃⌥⌘]（`toggleDeskDisclosure`） |
 
 「设置 → 通用」提供两个独立选项，默认均开启。对应的[配置项](CONFIGURATION.md)在 `settings.jsonc` 的 `sidebar` 分组中。
 
@@ -108,7 +110,7 @@ panel.present(from: NSApp.keyWindow)
 | 正在展示，已聚焦 | 正常亮度，加粗，柔和灰色圆角底 | 正常亮度，常规字重，左侧强调色短竖线 |
 
 - Workspace 和 Desk 选中时标题与图标同步加粗提亮。当前 Desk 的整组允许淡色高亮。Workspace 展开箭头常显，Desk 的收放箭头悬浮出现。
-- 主区标签栏保留全部 Tab，展示类型图标、标题、选中和聚焦效果，不显示业务状态或未读点。每个 Pane 独立横向滚动，标签最小宽度 156，极窄时至少容纳一个完整标签。长标题尾部省略。切换时露出目标，后台更新不得打断手动滚动。
+- 主区标签栏保留全部 Tab，展示类型图标、标题、选中和聚焦效果，不显示业务状态或未读点。每个 Pane 独立横向滚动，标签随标题在 108–240 pt 范围内伸缩，优先压缩较长标题。最小宽度仍放不下时，为当前 Pane 的标签列表保留固定按钮，极窄时至少容纳一个完整标签。长标题尾部省略。切换时露出目标，后台更新不得打断手动滚动。
 - 侧栏独立 Tab 行高 22，比 Desk 缩进 13，无层级连接线。左侧图标有状态时显示状态，否则显示内容类型。点击该图标可编辑状态。
 - 侧栏状态图标独立着色，未读用单独的系统强调色圆点。悬停和辅助功能提示提供完整标题与状态。标为已读不清除状态。
 - 未保存的文件在主区和侧栏可见的 Tab 标题前显示 `•`，提示和辅助功能名称带「已修改」（Edited）。窗口同步设置 `isDocumentEdited`。该标记不写入标题，不改变侧栏常显条件，独立于状态和未读点。

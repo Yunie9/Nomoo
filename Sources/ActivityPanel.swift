@@ -1,7 +1,86 @@
 import AppKit
 
 @MainActor
-final class ActivityPanel: NSWindow, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuDelegate {
+final class ActivityPanel: NSWindow {
+    let activity: ActivityView
+    private let returnFocus: WindowFocus
+    private let outsideClick = OutsideClickDismissal()
+    var didDismiss: (() -> Void)?
+
+    init(center: ActivityCenter, owner: NSWindow) {
+        returnFocus = WindowFocus(owner)
+        let size = NSSize(width:min(610,owner.frame.width-32),height:min(504,max(352,owner.frame.height-40)))
+        activity = ActivityView(center: center, frame: NSRect(origin: .zero, size: size))
+        super.init(contentRect:NSRect(origin:.zero,size:size),styleMask:[.titled,.closable,.fullSizeContentView],backing:.buffered,defer:false)
+        isReleasedWhenClosed = false
+        contentView = activity
+        WindowGlass.install(in:self)
+        activity.dismiss = { [weak self] in self?.dismiss(restore: false) }
+        refreshLanguage()
+        setFrameOrigin(NSPoint(x:owner.frame.midX-size.width/2,y:owner.frame.midY-size.height/2))
+    }
+
+    func refreshLanguage() {
+        title = localized("Activity")
+        activity.refreshLanguage()
+    }
+
+    func present() {
+        outsideClick.start(self) { [weak self] in self?.dismiss(restore: false) }
+        activity.setPresented(true)
+        makeKeyAndOrderFront(nil)
+        makeFirstResponder(activity.search)
+    }
+
+    func dismiss(restore: Bool) {
+        outsideClick.stop()
+        activity.setPresented(false)
+        let restoreFocus = restore && isKeyWindow
+        super.close()
+        if restoreFocus { returnFocus.restore() }
+        didDismiss?()
+    }
+
+    override func close() {
+        guard attachedSheet == nil else { return }
+        dismiss(restore:true)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if handleAuxiliaryClose(event, closeAction:close) || activity.handleShortcut(event) { return true }
+        return super.performKeyEquivalent(with:event)
+    }
+
+    override func cancelOperation(_ sender: Any?) { close() }
+
+    override func sendEvent(_ event: NSEvent) {
+        if !activity.handleEvent(event) { super.sendEvent(event) }
+    }
+}
+
+final class ActivityView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuDelegate {
+    private let scroll = NSScrollView()
+    private let openTab = NSButton()
+    var dismiss: (() -> Void)?
+    var openInTab: (() -> Bool)? {
+        didSet { openTab.isHidden = openInTab == nil }
+    }
+    @objc private func promote() {
+        if openInTab?() == true { dismiss?() }
+    }
+
+    func copyState(from other: ActivityView) {
+        mode = other.mode
+        needsLayout = true
+        picker.selectedSegment = mode
+        filter.state = other.filter.state
+        queries = other.queries
+        selections = other.selections
+        selections[mode] = other.selected?.id
+        search.stringValue = other.search.stringValue
+        refresh(reset: true)
+    }
+
     private struct Row {
         let id: String
         let group: String
@@ -15,10 +94,9 @@ final class ActivityPanel: NSWindow, NSTableViewDataSource, NSTableViewDelegate,
     }
 
     private let centerStore: ActivityCenter
-    private let returnFocus: WindowFocus
     private let picker = NSSegmentedControl(labels:["",""],trackingMode:.selectOne,target:nil,action:nil)
     private let nextUnread = NSButton()
-    private let search = NSSearchField()
+    let search = NSSearchField()
     private let table = NSTableView()
     private let filter = NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let mark = NSButton()
@@ -32,20 +110,19 @@ final class ActivityPanel: NSWindow, NSTableViewDataSource, NSTableViewDelegate,
     private var selections: [String?] = [nil,nil]
     private var mode = 0
     private var editingStatus = false
-    var didDismiss: (() -> Void)?
     private var selected: Row? { rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil }
 
-    init(center: ActivityCenter, owner: NSWindow) {
+    required init?(coder: NSCoder) { nil }
+
+    init(center: ActivityCenter, frame: NSRect) {
         centerStore = center
-        returnFocus = WindowFocus(owner)
-        let size = NSSize(width:min(610,owner.frame.width-32),height:min(504,max(352,owner.frame.height-40)))
-        super.init(contentRect:NSRect(origin:.zero,size:size),styleMask:[.titled,.closable,.fullSizeContentView],backing:.buffered,defer:false)
-        titlebarAppearsTransparent = true
-        isReleasedWhenClosed = false
-        let glass = NSView(frame:NSRect(origin:.zero,size:size))
-        contentView = glass
-        WindowGlass.install(in:self)
-        let top = contentLayoutRect.maxY
+        super.init(frame: frame)
+        clipsToBounds = true
+        openTab.isBordered = false
+        openTab.isHidden = true
+        openTab.target = self
+        openTab.action = #selector(promote)
+        addSubview(openTab)
         nextUnread.title = ""
         nextUnread.imagePosition = .imageOnly
         nextUnread.isBordered = false
@@ -53,32 +130,26 @@ final class ActivityPanel: NSWindow, NSTableViewDataSource, NSTableViewDelegate,
                                                name:NomooShortcuts.changed,object:nil)
         nextUnread.target = self
         nextUnread.action = #selector(jumpNext)
-        nextUnread.frame = NSRect(x:size.width-43,y:top-44,width:28,height:28)
-        glass.addSubview(nextUnread)
-        picker.frame = NSRect(x:(size.width-300)/2,y:top-43,width:300,height:28)
+        addSubview(nextUnread)
         picker.target = self
         picker.action = #selector(toggleMode)
         mode = center.records.contains(where: \.unread) ? 0 : 1
         picker.selectedSegment = mode
-        search.frame = NSRect(x:18,y:top-80,width:size.width-36,height:26)
         search.delegate = self
         search.sendsSearchStringImmediately = true
-        filter.frame = NSRect(x:20,y:top-110,width:size.width-328,height:22)
         filter.target = self
         filter.action = #selector(filterChanged)
         for (i,button) in [clear,mark].enumerated() {
             button.bezelStyle = .inline
             button.target = self
             button.action = i == 0 ? #selector(clearRows) : #selector(markRows)
-            button.frame = NSRect(x:size.width-152-CGFloat(i)*146,y:top-110,width:136,height:22)
         }
-        let scroll = NSScrollView(frame:NSRect(x:12,y:38,width:size.width-24,height:top-157))
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         let col = NSTableColumn(identifier:.init("row"))
         table.intercellSpacing = NSSize(width:0,height:2)
-        col.width = scroll.contentSize.width
+        col.width = max(1, frame.width - 24)
         table.addTableColumn(col)
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.headerView = nil
@@ -95,25 +166,45 @@ final class ActivityPanel: NSWindow, NSTableViewDataSource, NSTableViewDelegate,
         read.target = self
         table.menu = menu
         scroll.documentView = table
-        hint.frame = NSRect(x:20,y:7,width:size.width-40,height:22)
-        empty.frame = NSRect(x:20,y:scroll.frame.midY-10,width:size.width-40,height:22)
         empty.alignment = .center
         empty.textColor = .secondaryLabelColor
-        for view in [picker,search,filter,mark,clear,scroll,empty,hint] as [NSView] { glass.addSubview(view) }
+        for view in [picker,search,filter,mark,clear,scroll,empty,hint] as [NSView] { addSubview(view) }
         refreshLanguage()
-        setFrameOrigin(NSPoint(x:owner.frame.midX-size.width/2,y:owner.frame.midY-size.height/2))
+    }
+
+    override func layout() {
+        super.layout()
+        let width = bounds.width
+        let top = (window as? ActivityPanel)?.contentLayoutRect.maxY ?? bounds.height
+        let compact = width < 460
+        let pickerWidth = max(0, min(300, width - 92))
+        picker.frame = NSRect(x:(width-pickerWidth)/2,y:top-44,width:pickerWidth,height:28)
+        openTab.frame = NSRect(x:12,y:top-44,width:28,height:28)
+        nextUnread.frame = NSRect(x:width-43,y:top-44,width:28,height:28)
+        search.frame = NSRect(x:18,y:top-80,width:max(0,width-36),height:26)
+        filter.frame = NSRect(x:20,y:top-110,width:max(0,width-(compact ? 40 : 328)),height:22)
+        let y = top - (compact && mode == 0 ? 136 : 110)
+        let buttonWidth = max(0, min(136, (width-36)/2))
+        clear.frame = NSRect(x:width-16-buttonWidth,y:y,width:buttonWidth,height:22)
+        mark.frame = NSRect(x:width-20-2*buttonWidth,y:y,width:buttonWidth,height:22)
+        scroll.frame = NSRect(x:12,y:38,width:max(0,width-24),height:max(0,y-47))
+        hint.frame = NSRect(x:20,y:7,width:max(0,width-40),height:22)
+        empty.frame = NSRect(x:20,y:scroll.frame.midY-10,width:max(0,width-40),height:22)
     }
 
     func refreshLanguage() {
-        title = localized("Activity")
-        table.setAccessibilityLabel(title)
+        let labelTab = localized("Open in Tab")
+        openTab.image = NSImage(systemSymbolName:"rectangle.badge.plus",accessibilityDescription:labelTab)
+        openTab.setAccessibilityLabel(labelTab)
+        openTab.toolTip = labelTab
+        table.setAccessibilityLabel(localized("Activity"))
         table.menu?.items.first?.title = localized("Mark as read")
         picker.setLabel(localized("Status"), forSegment:1)
         filter.title = localized("Unread only")
         let label = localized("Go to Unread Terminal")
         nextUnread.image = NSImage(systemSymbolName:"arrow.down.circle",accessibilityDescription:label)
         nextUnread.setAccessibilityLabel(label)
-        if isVisible { refresh() }
+        if centerStore.views.contains(self) { refresh() }
     }
 
     @objc private func refreshShortcutHints() {
@@ -131,7 +222,7 @@ final class ActivityPanel: NSWindow, NSTableViewDataSource, NSTableViewDelegate,
         hint.show([
             rows.isEmpty ? nil : .init("↑↓", "Select"),
             selected?.canJump == true ? .init("↩", "Go to source") : nil,
-            .init("⇥", "Switch view"), .init("Esc", "Close"),
+            .init("⇥", "Switch view"), dismiss == nil ? .binding("closeFocusedItem", "Close") : .init("Esc", "Close"),
             mode == 0 && !editingQuery("activityUnreadOnly") ? .binding("activityUnreadOnly", "Unread only") : nil,
             mode == 1 && mark.isEnabled && !editingQuery("activityEditStatus") ? .binding("activityEditStatus", "Edit Status") : nil
         ])
@@ -173,46 +264,22 @@ final class ActivityPanel: NSWindow, NSTableViewDataSource, NSTableViewDelegate,
         }
     }
 
-    private let outsideClick = OutsideClickDismissal()
-
-    func present() {
-        outsideClick.start(self) { [weak self] in self?.dismiss(restore: false) }
-        centerStore.changed = { [weak self] in self?.refresh() }
-        refresh(reset:true)
-        makeKeyAndOrderFront(nil)
-        makeFirstResponder(search)
-    }
-
-    @discardableResult
-    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-        let editing = search.currentEditor() != nil
-        let result = super.makeFirstResponder(responder)
-        if editing != (search.currentEditor() != nil) { refreshShortcutHints() }
-        return result
-    }
-
-    func dismiss(restore: Bool) {
-        outsideClick.stop()
-        centerStore.changed = nil
-        let restoreFocus = restore && isKeyWindow
-        super.close()
-        if restoreFocus { returnFocus.restore() }
-        didDismiss?()
-    }
-
-    override func close() {
-        guard attachedSheet == nil else { return }
-        dismiss(restore:true)
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard event.type == .keyDown, !editingStatus, attachedSheet == nil, NSApp.modalWindow == nil,
-              (firstResponder as? NSTextInputClient)?.hasMarkedText() != true else {
-            return super.performKeyEquivalent(with:event)
+    private var firstPresentation = true
+    func setPresented(_ visible: Bool) {
+        if visible {
+            centerStore.views.add(self)
+            refresh(reset: firstPresentation)
+            firstPresentation = false
+        } else {
+            centerStore.views.remove(self)
         }
-        if handleAuxiliaryClose(event, closeAction:close) { return true }
+    }
+
+    func handleShortcut(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, !editingStatus, window?.attachedSheet == nil, NSApp.modalWindow == nil,
+              (window?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return false }
         guard let id = NomooShortcuts.activityAction(event), !editingQuery(id) else {
-            return super.performKeyEquivalent(with:event)
+            return false
         }
         guard !event.isARepeat else { return true }
         switch id {
@@ -231,49 +298,48 @@ final class ActivityPanel: NSWindow, NSTableViewDataSource, NSTableViewDelegate,
     }
 
     @objc private func jumpNext() {
-        if centerStore.jump() { dismiss(restore:false) }
+        if centerStore.jump() { dismiss?() }
         else { hint.show([], message: localized("Source unavailable")) }
     }
 
-    override func cancelOperation(_ sender: Any?) { close() }
-
-    override func sendEvent(_ event: NSEvent) {
+    func handleEvent(_ event: NSEvent) -> Bool {
         // Group labels share a table row with the first item. Clicking the label
         // must not select, jump to, or mark that item as read.
         if event.type == .leftMouseDown || event.type == .rightMouseDown {
             let point = table.convert(event.locationInWindow, from: nil)
             if table.visibleRect.contains(point) {
                 let row = table.row(at: point)
-                if rows.indices.contains(row), starts(row), point.y < table.rect(ofRow: row).maxY - 52 { return }
+                if rows.indices.contains(row), starts(row), point.y < table.rect(ofRow: row).maxY - 52 { return true }
             }
         }
-        if event.type == .keyDown, !editingStatus, attachedSheet == nil, NSApp.modalWindow == nil,
-           (firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
+        if event.type == .keyDown, !editingStatus, window?.attachedSheet == nil, NSApp.modalWindow == nil,
+           (window?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
            event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
-            if event.isARepeat && [53,48,36,76].contains(event.keyCode) { return }
+            if event.isARepeat && [53,48,36,76].contains(event.keyCode) { return true }
             switch event.keyCode {
-            case 53: close(); return
-            case 48: picker.selectedSegment = 1 - mode; toggleMode(); return
-            case 36,76: go(); return
+            case 53 where dismiss != nil: window?.close(); return true
+            case 48: picker.selectedSegment = 1 - mode; toggleMode(); return true
+            case 36,76: go(); return true
             case 125,126:
-                guard !rows.isEmpty else { return }
+                guard !rows.isEmpty else { return true }
                 let index = min(rows.count-1,max(0,table.selectedRow + (event.keyCode == 125 ? 1 : -1)))
                 table.selectRowIndexes(IndexSet(integer:index),byExtendingSelection:false)
                 table.scrollRowToVisible(index)
-                return
+                return true
             default: break
             }
         }
-        super.sendEvent(event)
+        return false
     }
 
     @objc private func toggleMode() {
         queries[mode] = search.stringValue
         selections[mode] = selected?.id
         mode = picker.selectedSegment
+        needsLayout = true
         search.stringValue = queries[mode]
         refresh(reset:true)
-        makeFirstResponder(search)
+        window?.makeFirstResponder(search)
     }
     func controlTextDidChange(_ obj: Notification) { filterChanged() }
     func controlTextDidBeginEditing(_ obj: Notification) { refreshShortcutHints() }
@@ -281,7 +347,7 @@ final class ActivityPanel: NSWindow, NSTableViewDataSource, NSTableViewDelegate,
     func tableViewSelectionDidChange(_ notification: Notification) { refreshShortcutHints() }
     @objc private func filterChanged() { selections[mode] = nil; refresh(reset: true, filtering: true) }
 
-    private func refresh(reset: Bool = false, filtering: Bool = false) {
+    func refresh(reset: Bool = false, filtering: Bool = false) {
         let prior = reset ? selections[mode] : selected?.id
         let query = search.stringValue
         let records = centerStore.records
@@ -386,9 +452,10 @@ final class ActivityPanel: NSWindow, NSTableViewDataSource, NSTableViewDelegate,
         let view = SidebarCell(frame:NSRect(x:0,y:0,width:width,height:starts(index) ? 74 : 52))
         func label(_ text:String,_ x:CGFloat,_ y:CGFloat,_ w:CGFloat,_ font:NSFont,_ color:NSColor) -> NSTextField {
             let field = NSTextField(labelWithString:text)
-            field.frame = NSRect(x:x,y:y,width:w,height:18)
+            field.frame = NSRect(x:x,y:y,width:max(0,w),height:18)
             field.font = font
             field.textColor = color
+            field.autoresizingMask = [.width]
             field.lineBreakMode = .byTruncatingTail
             view.addSubview(field)
             return field
@@ -433,7 +500,9 @@ final class ActivityPanel: NSWindow, NSTableViewDataSource, NSTableViewDelegate,
         }
         view.actions = actions
         updateRowHints(view,selected:index == table.selectedRow)
-        label(row.value,width-130,26,116,.systemFont(ofSize:11),.secondaryLabelColor).alignment = .right
+        let value = label(row.value,width-130,26,116,.systemFont(ofSize:11),.secondaryLabelColor)
+        value.alignment = .right
+        value.autoresizingMask = [.minXMargin]
         view.toolTip = row.object.map { $0.path + "  ·  " + $0.id } ?? row.detail
         return view
     }
@@ -470,7 +539,7 @@ final class ActivityPanel: NSWindow, NSTableViewDataSource, NSTableViewDelegate,
             q.reference = object.id
             success = NomooCore(windows:centerStore.windows()).perform(q).success
         } else { success = centerStore.jump(item.id) }
-        if success { dismiss(restore:false) } else { hint.show([], message: localized("Source unavailable")) }
+        if success { dismiss?() } else { hint.show([], message: localized("Source unavailable")) }
     }
 
     func menuNeedsUpdate(_ menu:NSMenu) {
@@ -509,7 +578,8 @@ final class ActivityPanel: NSWindow, NSTableViewDataSource, NSTableViewDelegate,
         alert.addCancelButton("Cancel")
         alert.window.initialFirstResponder = field
         editingStatus = true
-        alert.beginSheetModal(for:self) { [weak self] response in
+        guard let window else { editingStatus = false; return }
+        alert.beginSheetModal(for:window) { [weak self] response in
             self?.editingStatus = false
             if response == .alertFirstButtonReturn { self?.setStatus(obj,field.stringValue) }
         }

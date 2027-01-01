@@ -53,7 +53,7 @@ extension CoreCLI {
             "set":"Legacy: nomoo set --target UUID [--title TEXT] [--status VALUE]. See workspace, desk or tab set.",
             "notify":"nomoo notify --kind waiting|done|failed --title TEXT [--tab ID] [--body TEXT] [--silent] [--request-id ID]\nLegacy: nomoo notify --status done|failed --title TEXT [--target TAB]",
             "notification":usage.split(separator:"\n").filter { $0.hasPrefix("nomoo notification") }.joined(separator:"\n"),
-            "file":"nomoo --api 2 file open PATH [--tab ID] [--placement right]   Open in a hidden Desk\nLegacy: nomoo file open PATH [--target ID] [--line N]   Foreground",
+            "file":"nomoo FILE[:LINE]   Open in the foreground. Use ./NAME for command names.\nnomoo --api 2 file open PATH [--tab ID] [--placement right]   Open in a hidden Desk\nLegacy: nomoo file open PATH [--target ID] [--line N]   Foreground",
             "action":"nomoo action list | action run ACTION [--tab ID]\nRun a foreground UI action in the current Tab. No synthetic keystrokes.",
             "operation":"nomoo operation get ID   Check a close or delete operation.",
             "here":"nomoo here   Show the calling Tab, current parents and session.",
@@ -99,6 +99,8 @@ extension CoreCLI {
             description = """
             Nomoo · workspaces, terminals, notifications and automation
             Usage: nomoo [--api 2] COMMAND [OPTIONS]
+                   nomoo DIR | FILE[:LINE]    Open in the foreground (e.g. nomoo . or nomoo README.md:12)
+                   Use ./NAME for a path that matches a command.
 
               Inspect      here  tree  list  get  focus  schema  capabilities
               Organize     window  workspace  desk  pane  split  tab  session  layout

@@ -55,6 +55,9 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
         guard let owner = currentWindow else { return }
         activity.refresh()
         let panel = ActivityPanel(center:activity, owner:owner.window)
+        panel.activity.openInTab = { [weak owner, weak panel] in
+            owner?.openTool(.activity, activity: panel?.activity) == true
+        }
         activityPanel = panel
         panel.didDismiss = { [weak self] in self?.activityPanel = nil }
         panel.present()
@@ -169,7 +172,11 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
         controller.setBackgroundImage(wallpaper)
         controller.previewGlass(opacity: glass.opacity, transparency: glass.transparency, windowBlur: glass.windowBlur, blur: glass.blur, tint: glass.overlay)
         let fileTools = FileToolsController()
+        controller.activityCenter = activity
         controller.fileBrowser = fileTools
+        fileTools.openInTab = { [weak controller] directory, picker, reveal in
+            controller?.openTool(.files, directory: directory, picker: picker, reveal: reveal) == true
+        }
         fileTools.contentStyle = general.contentStyle
         fileTools.openReference = { [weak self, weak controller] url, line, shift in
             guard let self, let controller else { return }
@@ -301,6 +308,7 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
         if glassSave != nil { saveGlass() }
         automation?.stop()
         windows.forEach { $0.dispose() }
+        TerminalPaste.shared.clear()
         checkpoints.pause()
     }
 
@@ -444,11 +452,7 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
             for url in files {
                 let opened: Bool
                 if WorkspaceState.usableDirectory(url) {
-                    if let existing = owner.state.workspaces.first(where: { $0.rootDirectory == url }) {
-                        opened = owner.focusDesk(existing.selectedDesk)
-                    } else {
-                        opened = owner.newWorkspace(directory: url, root: url) != nil
-                    }
+                    opened = self.openFolder(url, in: owner)
                 } else {
                     opened = owner.newTab(file: url) != nil
                 }
@@ -458,6 +462,13 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
                 }
             }
         }
+    }
+
+    private func openFolder(_ url: URL, in owner: WorkspaceWindow) -> Bool {
+        if let existing = owner.state.workspaces.first(where: { $0.rootDirectory == url }) {
+            return owner.focusDesk(existing.selectedDesk)
+        }
+        return owner.newWorkspace(directory: url, root: url) != nil
     }
 
     private func newWindow(root: URL? = nil) {
@@ -1174,6 +1185,45 @@ final class NomooApplication: NSObject, NSApplicationDelegate, UNUserNotificatio
                 }
             }
             return AutomationReply(success: true, workspaces: items)
+        case .openPath:
+            guard let path = request.path,
+                  let reference = FileReference.resolvePath(path, relativeTo: URL(fileURLWithPath: "/")) else {
+                var reply = AutomationReply(success: false, message: "File or directory not found: \(request.path ?? "")")
+                reply.code = "INVALID_ARGUMENT"
+                return reply
+            }
+            let url = reference.url
+            let directory = url.hasDirectoryPath
+            if directory {
+                guard reference.line == nil else {
+                    return AutomationReply(success: false, message: "A line number requires a file.")
+                }
+                guard WorkspaceState.usableDirectory(url) else {
+                    return AutomationReply(success: false, message: "Unable to access this directory.")
+                }
+            }
+            if windows.isEmpty { newWindow(root: directory ? url : nil) }
+            let owner: WorkspaceWindow?
+            if let target = request.target { owner = windows.first { $0.containsPane(target) } }
+            else { owner = currentWindow }
+            guard let owner, owner.acceptsAutomation else { return busy() }
+            let reply: AutomationReply
+            if directory {
+                guard tools[owner.state.id]?.hasUnsavedEdits != true else {
+                    return AutomationReply(success: false, message: "Save or discard the open file edits before switching workspaces.")
+                }
+                let opened = openFolder(url, in: owner)
+                reply = AutomationReply(success: opened, message: opened ? nil : "Unable to open workspace.")
+            } else {
+                let pane = request.target ?? owner.focusedPaneID
+                reply = handlePaneAction(.init(action: .fileOpen, target: pane, path: url.path, line: reference.line),
+                                         window: owner, pane: pane)
+            }
+            if reply.success {
+                owner.window.makeKeyAndOrderFront(nil)
+                NSApp.activate()
+            }
+            return reply
         case .workspaceNew:
             let path = request.cwd ?? currentWindow?.currentDirectory.path ?? FileManager.default.homeDirectoryForCurrentUser.path
             var isDirectory: ObjCBool = false

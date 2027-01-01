@@ -46,6 +46,7 @@ struct WorkspaceLayout {
             let strip = TabStrip(frame: .zero)
             container.strip = strip
             container.addSubview(strip)
+            container.addSubview(strip.tabList)
             for (index, control) in WorkspaceWindow.controls.suffix(3).enumerated() {
                 let title = owner.paneHints[index].title
                 let button = NSButton(image: NSImage(systemSymbolName: control.2, accessibilityDescription: title)!,

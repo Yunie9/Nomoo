@@ -6,7 +6,7 @@ English · [简体中文](zh-CN/INDEX.md) · [Project home](../README.md)
 
 ## First session
 
-1. [Build and run Nomoo](../README.md#build-and-run) or check the [toolchain requirements](DEVELOPMENT.md).
+1. [Install Nomoo](../README.md#install) or [build Nomoo Dev](DEVELOPMENT.md).
 2. [Open a project, split a Desk and send a notification](GETTING-STARTED.md) with the [sample files](../demo/README.md).
 3. Read the [user guide](USAGE.md) for everyday workflows, [session recovery](USAGE.md#closing-archiving-and-restoring) and [local privacy controls](USAGE.md#local-privacy).
 
@@ -18,7 +18,10 @@ English · [简体中文](zh-CN/INDEX.md) · [Project home](../README.md)
 | Open paths from terminal output, jump to a line or use another app | [Files and links](USAGE.md#opening-files-and-links) · [Files panel](KEYBINDINGS.md#files-panel) |
 | Customize appearance, terminal behavior and shortcuts | [Configuration](CONFIGURATION.md) · [Keyboard shortcuts](KEYBINDINGS.md) |
 | Write a script that targets the right Workspace, Desk or Tab | [CLI reference](CLI.md) · [IDs and caller context](CLI-CORE.md) |
-| Move Tabs, split panes and reuse a layout | [Layout commands and templates](CLI-LAYOUT.md) |
+| Open a folder or file from a shell | [Path shortcuts](CLI.md#open-a-path) |
+| Browse files while a command runs | [Files and Activity tabs](USAGE.md#keep-files-or-activity-open-as-a-tab) · [Search and file actions](USAGE.md#search-and-file-details) |
+| Arrange a Desk with the mouse | [Drag tabs and split panes](USAGE.md#move-windows-and-tabs) |
+| Move Tabs, split panes and reuse a layout from the CLI | [Layout commands and templates](CLI-LAYOUT.md) |
 | Run commands, read output or send text to a TUI | [Terminal commands](CLI-TERMINAL.md) |
 | Set a status, send a notification and return to a task | [Notifications and status](NOTIFICATIONS.md) |
 

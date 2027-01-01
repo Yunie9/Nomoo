@@ -55,7 +55,7 @@ struct FileReference: Equatable {
         return resolvePath(token, relativeTo: directory)
     }
 
-    private static func resolvePath(_ token: String, relativeTo directory: URL) -> FileReference? {
+    static func resolvePath(_ token: String, relativeTo directory: URL) -> FileReference? {
         guard !token.isEmpty, !token.contains(where: { $0.isNewline || $0 == "\0" }) else { return nil }
         // Only a literal full path takes precedence over a line suffix. Never synthesize a
         // colon filename from an anchor: file#L12 and a sibling named file:12 may coexist.

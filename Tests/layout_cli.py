@@ -110,6 +110,14 @@ def check(app, cli):
             assert copy["id"] != other and not copy["selected"]
             assert all(not item["loaded"] for item in run("tab", "list", "--desk", copy["id"]))
             assert run("layout", "export", "--desk", copy["id"]) == template
+            tools = {"version": 1, "tabs": [{"type": "files"}, {"type": "activity"}]}
+            tool_desk = run("layout", "apply", "-", stdin=json.dumps(tools))
+            tabs = run("tab", "list", "--desk", tool_desk["id"])
+            assert [t["kind"] for t in tabs] == ["files", "activity"]
+            assert all(not t.get("sessionId") and not t["loaded"] for t in tabs)
+            exported = run("layout", "export", "--desk", tool_desk["id"])
+            assert [t["type"] for t in exported["tabs"]] == ["files", "activity"]
+            assert run("layout", "check", "-", stdin=json.dumps(exported))["valid"]
             folder.joinpath("sample.md").write_text("# Example\n")
             relative = {"version": 1, "tabs": [{"type": "file", "path": "sample.md"}]}
             source = folder / "relative.json"

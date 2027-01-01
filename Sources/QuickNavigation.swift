@@ -68,6 +68,21 @@ struct NavigationTrail {
         if recent.count > 80 { recent.removeLast() }
     }
 
+    mutating func filesChanged(_ change: FileListChange) {
+        func update(_ point: NavigationPoint) -> NavigationPoint? {
+            guard let file = point.file else { return point }
+            guard let url = change.updated(file) else { return nil }
+            var copy = point
+            copy.file = url
+            return copy
+        }
+        current = current.flatMap(update)
+        previous = previous.compactMap(update)
+        next = next.compactMap(update)
+        lastEdit = lastEdit.flatMap(update)
+        recent = recent.compactMap(change.updated)
+    }
+
     mutating func pop(forward: Bool) -> NavigationPoint? {
         forward ? next.popLast() : previous.popLast()
     }

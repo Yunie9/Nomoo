@@ -21,7 +21,7 @@ Press **⇧⌘P** to open the command palette. Search by action, category or sho
 | Expand or collapse the entire current Desk | ⌃⌥⌘] |
 | Show or hide regular Tabs on the current Desk | ⌃⌘] |
 | Toggle the sidebar or full screen | ⌘B, ⌃⌘F |
-| Open Activity or jump to a terminal with unread notifications | ⇧⌘A, ⇧⌘U |
+| Open Activity or jump to a tab with unread notifications | ⇧⌘A, ⇧⌘U |
 | Find in the terminal, find next or find previous | ⌘F, ⌘G, ⇧⌘G |
 | Open a file, show Workspace files or show a file in Finder | ⌘O, ⇧⌘E, ⇧⌘J |
 | Start or finish editing, save or go to a line | ⌃⌘E, ⌘S, ⌘L |
@@ -117,10 +117,12 @@ If Nomoo cannot find the file, ⌘-clicking a filename with an extension or a pa
 
 Quick Open File (⌘P or double-tap Shift) focuses search, Browse files (⇧⌘E) focuses the directory tree and Recent Files (⌘E) shows your history. If a terminal reference fails to resolve, the panel fills in the filename and line number. In directory mode, type a query to switch to a results list. Clear it to return to the tree for the current scope. The scope menu offers the parent folder, current directory, project or Workspace directory. Duplicate paths appear once.
 
-- Use ↑ and ↓ to select an item or click once for a read-only preview. If the input method is showing candidates in the search field, it handles the keys first.
-- Press ↩ or double-click to open the selected file. Press ⌘↩ to open it externally. You can open a file while its preview is loading.
-- The preview button to the right of the search field hides the right pane and releases its preview. Showing the pane again loads the current selection.
-- Press Esc, use the close shortcut or click outside to dismiss the panel. A separate file editor still asks you to confirm what to do with unsaved changes.
+- In the tree, search results or recent files, ⌘-click individual items or ⇧-click a range. Right-click the selection to copy names or full paths (one per line), or move items to the Trash. Select a single item to rename it.
+- With the list focused, ⌥⌘C copies paths and ⌘⌫ asks for confirmation before moving items to the Trash. Selecting a folder and its contents moves the folder once. Close files open in Nomoo before renaming or moving them or their enclosing folders.
+- Use ↑ and ↓ or click once to see file or folder details. If the input method is showing candidates in the search field, it handles the keys first.
+- Press ↩ or double-click to open the selected file. Press ⌘↩ to open it externally.
+- Use the button beside the search field to toggle file details. Below 600 pt, the panel hides the details and the button. Widening it restores your preference.
+- Press Esc, use the close shortcut or click outside to dismiss the floating panel. A Files tab stays open when you click elsewhere. Close it with ⌘W. A separate file editor still asks you to confirm what to do with unsaved changes.
 
 #### Navigation in Files
 
@@ -137,4 +139,6 @@ You can change these bindings in shortcut settings. Press ⌘P in the panel to r
 
 **All Workspace Projects** derives a list of projects from terminal directories in the current Workspace. It uses file directories when no terminal has a usable directory. The option appears when there are at least two distinct projects. Clearing the query in this mode keeps the flat list. Choose a specific directory to return to the tree. Recent Files uses the existing file access history.
 
-Search matches filenames and paths on demand. It collects up to 20,000 files across all projects combined, skipping hidden items, packages, symbolic links and common dependency and build directories. In your home directory, `/Users` and `/`, it lists only the first level. **Partial results** appears when a scan reaches the limit, has a restricted scope or skips build directories. If nothing matches, broaden the scope or choose a folder. Nomoo stores the window size, split ratio, preview setting and six most recent directories locally in its preferences domain. Workspace snapshots exclude these settings.
+Search matches filenames and relative paths. In **All Workspace Projects**, the relative path includes the project name. You can also use `./` or an absolute path. Try `.env`, `.gitignore` or `.github/workflows` to find dotfiles or files in hidden folders.
+
+Search collects up to 20,000 files across all projects combined. Scans skip version control metadata directories such as `.git`, packages, symbolic links and common dependency, cache and build directories. When searching your home directory, `/Users`, `/`, `/tmp` or `/private/tmp`, Nomoo scans only the top level. **Partial results** appears when a scan reaches the limit, has a restricted scope or skips build directories. If nothing matches, broaden the scope or choose a folder. Nomoo stores the window size, split ratio, file details setting and six most recent directories locally in its preferences domain. Workspace snapshots exclude these settings.

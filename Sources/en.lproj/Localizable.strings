@@ -76,6 +76,7 @@
 "Gracefully stop terminal jobs" = "Gracefully stop terminal jobs";
 "Ask before force closing" = "Ask before force closing";
 "Navigation" = "Navigation";
+"Open in Tab" = "Open in Tab";
 "Files" = "Files";
 "Open Commands…" = "Open Commands…";
 "Shutdown" = "Shutdown";
@@ -110,6 +111,7 @@
 "Workspace" = "Workspace";
 "Workspaces" = "Workspaces";
 "Desk" = "Desk";
+"Show All Tabs" = "Show All Tabs";
 "Tabs" = "Tabs";
 "Rename Workspace…" = "Rename Workspace…";
 "Workspace History…" = "Workspace History…";
@@ -194,6 +196,9 @@
 "Could not stop all tasks" = "Could not stop all tasks";
 "The terminal will remain open. Check the running processes before closing again." = "The terminal will remain open. Check the running processes before closing again.";
 "Waiting for terminal tasks to exit" = "Waiting for terminal tasks to exit";
+"Paste local files or folders with no line breaks or control characters in their paths." = "Paste local files or folders with no line breaks or control characters in their paths.";
+"Could not read the clipboard image. Copy the image again or paste its file from Finder." = "Could not read the clipboard image. Copy the image again or paste its file from Finder.";
+"The clipboard image exceeds 128 MiB or 32 megapixels. Save it and paste the file from Finder." = "The clipboard image exceeds 128 MiB or 32 megapixels. Save it and paste the file from Finder.";
 "Paste multiple lines?" = "Paste multiple lines?";
 "Open File Reference" = "Open File Reference";
 "Unable to start terminal" = "Unable to start terminal";
@@ -301,7 +306,7 @@
 "Check the Ghostty settings in %@." = "Check the Ghostty settings in %@.";
 "Show Config in Finder" = "Show Config in Finder";
 
-"Wrap long lines in text and code" = "Wrap long lines in text and code";
+"Word wrap" = "Word wrap";
 "Content font" = "Content font";
 "Could not apply settings" = "Could not apply settings";
 
@@ -332,7 +337,14 @@
 "Nomoo cannot access the workspace files." = "Nomoo cannot access the workspace files.";
 "There is not enough free space on this disk." = "There is not enough free space on this disk.";
 "The workspace file is incomplete or damaged." = "The workspace file is incomplete or damaged.";
-"Select a file to preview" = "Select a file to preview";
+"File Details" = "File Details";
+"Show File Details" = "Show File Details";
+"Select a file or folder to see details" = "Select a file or folder to see details";
+"Kind" = "Kind";
+"Size" = "Size";
+"Created" = "Created";
+"Modified" = "Modified";
+"Path" = "Path";
 "Open to the Side" = "Open to the Side";
 "Select" = "Select";
 "Run" = "Run";
@@ -364,7 +376,7 @@
 "Choose Folder…" = "Choose Folder…";
 "All Workspace Projects" = "All Workspace Projects";
 "Recent" = "Recent";
-"File search excludes hidden files, packages, symbolic links and build folders. Up to 20,000 files." = "File search excludes hidden files, packages, symbolic links and build folders. Up to 20,000 files.";
+"Search includes dotfiles and skips version control metadata, packages, symbolic links and common dependency, cache and build folders. Up to 20,000 files." = "Search includes dotfiles and skips version control metadata, packages, symbolic links and common dependency, cache and build folders. Up to 20,000 files.";
 "No statuses yet. Set one in the sidebar or via CLI." = "No statuses yet. Set one in the sidebar or via CLI.";
 "Just now" = "Just now";
 "Session changed" = "Session changed";
@@ -395,17 +407,17 @@
 "Project Website" = "Project Website";
 "Send Feedback…" = "Send Feedback…";
 "Workspaces and Desks" = "Workspaces and Desks";
-"Use a Workspace for a task. Each Desk keeps its own tabs and split layout." = "Use a Workspace for a task. Each Desk keeps its own tabs and split layout.";
+"Each Desk keeps its tabs and splits. Click a Workspace or Desk to select it. Double-click to also expand or collapse it. The arrow keeps your current selection." = "Each Desk keeps its tabs and splits. Click a Workspace or Desk to select it. Double-click to also expand or collapse it. The arrow keeps your current selection.";
 "Tabs and splits" = "Tabs and splits";
-"Drag a tab to a pane edge to split it, or to the middle to group tabs." = "Drag a tab to a pane edge to split it, or to the middle to group tabs.";
+"Drag a tab to a pane edge to split, to the center to join, or to a Desk in the sidebar to move it. In Files or Activity, choose Open in Tab to keep the tool beside a terminal." = "Drag a tab to a pane edge to split, to the center to join, or to a Desk in the sidebar to move it. In Files or Activity, choose Open in Tab to keep the tool beside a terminal.";
 "Find in the terminal" = "Find in the terminal";
 "Search the active terminal’s output. Press Esc to return to the prompt." = "Search the active terminal’s output. Press Esc to return to the prompt.";
 "Open files and links" = "Open files and links";
-"Command-click a path to open it in the external app. Add Shift to open it in Nomoo. In Files, select to preview and press Return to open." = "Command-click a path to open it in the external app. Add Shift to open it in Nomoo. In Files, select to preview and press Return to open.";
-"Command-click a path to open it in Nomoo. Add Shift for the external app. In Files, select to preview and press Return to open." = "Command-click a path to open it in Nomoo. Add Shift for the external app. In Files, select to preview and press Return to open.";
+"Command-click a path to open it in the external app. Add Shift to open it in Nomoo. In Files, select to see details and press Return to open." = "Command-click a path to open it in the external app. Add Shift to open it in Nomoo. In Files, select to see details and press Return to open.";
+"Command-click a path to open it in Nomoo. Add Shift for the external app. In Files, select to see details and press Return to open." = "Command-click a path to open it in Nomoo. Add Shift for the external app. In Files, select to see details and press Return to open.";
 "Close and restore" = "Close and restore";
 "CLI and notifications" = "CLI and notifications";
-"Run nomoo help in a Nomoo terminal. Run nomoo help notify to see how to send a notification from a script. Open Activity to review them or jump to the next unread tab." = "Run nomoo help in a Nomoo terminal. Run nomoo help notify to see how to send a notification from a script. Open Activity to review them or jump to the next unread tab.";
+"Run nomoo . to open the current folder or nomoo README.md:12 to open a file at line 12. Run nomoo help notify for notification commands. Open Activity to review messages." = "Run nomoo . to open the current folder or nomoo README.md:12 to open a file at line 12. Run nomoo help notify for notification commands. Open Activity to review messages.";
 "Local privacy" = "Local privacy";
 "By default, programs under your macOS account can read and control terminals via the CLI. Nomoo saves recent output as plain text on archive or quit. In Settings → General → Privacy, turn off either feature or clear saved output. Shell command history is separate." = "By default, programs under your macOS account can read and control terminals via the CLI. Nomoo saves recent output as plain text on archive or quit. In Settings → General → Privacy, turn off either feature or clear saved output. Shell command history is separate.";
 "Closing a terminal tab ends its session. Close the whole Workspace to archive it. Its terminals keep running while the original window stays open. After quitting Nomoo, restored tabs start fresh shells." = "Closing a terminal tab ends its session. Close the whole Workspace to archive it. Its terminals keep running while the original window stays open. After quitting Nomoo, restored tabs start fresh shells.";
@@ -423,3 +435,8 @@
 "Terminal resources are missing." = "Terminal resources are missing.";
 "Ghostty initialization failed." = "Ghostty initialization failed.";
 "File" = "File";
+"Copy File Name" = "Copy File Name";
+"Copy File Path" = "Copy File Path";
+"Move to Trash" = "Move to Trash";
+"%ld items selected" = "%ld items selected";
+"Close open files in the selection first." = "Close open files in the selection first.";

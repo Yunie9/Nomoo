@@ -3,11 +3,165 @@ import Quartz
 import UniformTypeIdentifiers
 
 @MainActor
+protocol FileOperationHost: AnyObject {
+    var openFileURLs: [URL] { get }
+    func filesChanged(_ change: FileListChange, excluding source: FileToolsController)
+}
+
+final class FileDetailsView: NSView {
+    struct Info: Sendable {
+        let folder: Bool
+        let size: Int?
+        let created: Date?
+        let modified: Date?
+
+        init(_ url: URL) {
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .creationDateKey,
+                                                            .contentModificationDateKey])
+            folder = values?.isDirectory ?? url.hasDirectoryPath
+            size = folder ? nil : values?.fileSize
+            created = values?.creationDate
+            modified = values?.contentModificationDate
+        }
+    }
+
+    let url: URL
+
+    init(url: URL, info: Info) {
+        self.url = url
+        super.init(frame: .zero)
+        let type: UTType = info.folder ? .folder : (UTType(filenameExtension: url.pathExtension) ?? .data)
+        let icon = NSImageView(image: NSWorkspace.shared.icon(for: type))
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.setAccessibilityElement(false)
+        let name = NSTextField(labelWithString: url.lastPathComponent)
+        name.font = .systemFont(ofSize: 15, weight: .semibold)
+        name.alignment = .center
+        name.lineBreakMode = .byTruncatingMiddle
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        name.toolTip = name.stringValue
+
+        let grid = NSGridView()
+        grid.columnSpacing = 12
+        grid.rowSpacing = 9
+        func row(_ key: String, _ text: String) {
+            let label = NSTextField(labelWithString: key)
+            label.textColor = .secondaryLabelColor
+            label.font = .systemFont(ofSize: 12)
+            let value = NSTextField(labelWithString: text)
+            value.font = .systemFont(ofSize: 12)
+            value.isSelectable = true
+            value.lineBreakMode = .byTruncatingMiddle
+            value.toolTip = text
+            value.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            value.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            grid.addRow(with: [label, value])
+        }
+        row(localized("Kind"), info.folder ? localized("Folder") : type.localizedDescription ?? localized("File"))
+        if let size = info.size {
+            row(localized("Size"), ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+        }
+        if let created = info.created { row(localized("Created"), created.formatted(date: .abbreviated, time: .shortened)) }
+        if let modified = info.modified { row(localized("Modified"), modified.formatted(date: .abbreviated, time: .shortened)) }
+        row(localized("Path"), url.path)
+        grid.column(at: 0).xPlacement = .trailing
+        grid.column(at: 0).width = 76
+        grid.column(at: 1).xPlacement = .fill
+        for view in [icon, name, grid] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        let preferredWidth = grid.widthAnchor.constraint(equalToConstant: 380)
+        preferredWidth.priority = .defaultHigh
+        let spacing = icon.topAnchor.constraint(equalTo: topAnchor, constant: 32)
+        spacing.priority = .defaultLow
+        let iconSize = icon.heightAnchor.constraint(equalToConstant: 64)
+        iconSize.priority = .defaultHigh
+        let bottom = grid.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8)
+        bottom.priority = .init(900)
+        NSLayoutConstraint.activate([
+            spacing, iconSize, bottom, icon.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 4),
+            icon.centerXAnchor.constraint(equalTo: centerXAnchor), icon.widthAnchor.constraint(equalTo: icon.heightAnchor),
+            name.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: 8),
+            name.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            name.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            grid.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 20),
+            grid.centerXAnchor.constraint(equalTo: centerXAnchor),
+            preferredWidth,
+            grid.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 16)
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+}
+
+final class FilesTabView: NSView {
+    let controller = FileToolsController(includeOtherApps: false)
+    var load: (() -> Void)?
+
+    override func layout() {
+        super.layout()
+        controller.adaptDetails(to: bounds.width)
+    }
+
+    func setPresented(_ visible: Bool) {
+        if visible, let load {
+            self.load = nil
+            load()
+        }
+        controller.setPresented(visible)
+    }
+}
+
+@MainActor
 final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
     private var browser: FileSearchModel?
+    var openInTab: ((URL, FileSearchModel, URL?) -> Bool)?
+    private weak var embedded: NSView?
+    private var hostWindow: NSWindow? { panel ?? embedded?.window }
+    var responder: NSView? { browser?.searchField }
+    var directory: URL? { browser?.activeRoot }
+    private var presented = true
+
+    @objc private func promote() {
+        guard let browser, let outline, !resolvingEdits, canCloseWithoutPrompt(),
+              openInTab?(browser.activeRoot ?? outline.root, browser.forTab(), outline.selectedFile) == true else { return }
+        skipFocusRestore = true
+        panel?.close()
+    }
+
+    func setPresented(_ visible: Bool) {
+        presented = visible
+        preview?.setPresented(visible)
+        pane?.setPresented(visible)
+    }
+
+    func disposeTab() {
+        clearTree()
+        clearFile()
+    }
+
     private var sidebar: NSView?
     private var refreshBrowserControls: (() -> Void)?
-    private var previewHidden = false
+    private var detailsHidden = false
+    private static let minimumWidthForDetails: CGFloat = 600
+    private var narrow = false
+    private var hidesDetails: Bool { narrow || detailsHidden }
+    private weak var detailsToggle: NSButton?
+
+    func windowDidResize(_ notification: Notification) {
+        if let panel { adaptDetails(to: panel.contentLayoutRect.width) }
+    }
+
+    func adaptDetails(to width: CGFloat) {
+        guard width > 0, let toggle = detailsToggle else { return }
+        let compact = width < Self.minimumWidthForDetails
+        guard narrow != compact else { return }
+        narrow = compact
+        toggle.isHidden = compact
+        updateDetailsVisibility()
+    }
+
     private var dividerRatio: CGFloat = 0.305
     private var history = [URL]()
     private var preferences: UserDefaults?
@@ -21,7 +175,7 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
     }
 
     private func chooseFolder() {
-        guard let panel, panel.attachedSheet == nil else { return }
+        guard let panel = hostWindow, panel.attachedSheet == nil else { return }
         let dialog = NSOpenPanel()
         dialog.canChooseDirectories = true
         dialog.canChooseFiles = false
@@ -32,7 +186,7 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
     }
 
     private func goToFolder() {
-        guard let panel, let browser else { return }
+        guard let panel = hostWindow, panel.attachedSheet == nil, let browser else { return }
         let alert = NomooAlert()
         alert.messageText = localized("Go to Folder…")
         let field = NSTextField(frame:NSRect(x:0,y:0,width:360,height:24))
@@ -50,6 +204,86 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
         }
     }
 
+    private var changingFiles = false
+
+    private func confirmChange(_ urls: [URL], rename: Bool) {
+        guard !changingFiles, !resolvingEdits, let window = hostWindow, window.attachedSheet == nil,
+              let outline, let first = urls.first, urls.allSatisfy(\.isLocalFileLocation) else { return }
+        let alert = NomooAlert()
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
+        if rename {
+            alert.messageText = localized("Rename")
+            field.stringValue = first.lastPathComponent
+            alert.accessoryView = field
+            alert.window.initialFirstResponder = field
+            alert.addButton(withTitle: localized("Rename"))
+        } else {
+            alert.messageText = localized("Move to Trash")
+            let names = urls.prefix(5).map(\.path).joined(separator: "\n")
+            alert.informativeText = localized("%ld items selected", urls.count) + "\n" + names + (urls.count > 5 ? "\n…" : "")
+            alert.addButton(withTitle: localized("Move to Trash")).hasDestructiveAction = true
+        }
+        alert.addCancelButton("Cancel")
+        alert.beginSheetModal(for: window) { [weak self, weak outline] response in
+            guard response == .alertFirstButtonReturn, let self, let outline, self.outline === outline else { return }
+            let name = rename ? field.stringValue : nil
+            guard name != first.lastPathComponent else { return }
+            applyChange(urls, name: name)
+        }
+        if rename, let editor = field.currentEditor() {
+            let stem = first.hasDirectoryPath ? first.lastPathComponent : first.deletingPathExtension().lastPathComponent
+            editor.selectedRange = NSRange(location: 0, length: stem.utf16.count)
+        }
+    }
+
+    private func applyChange(_ urls: [URL], name: String?) {
+        let hosts = NSApp.windows.compactMap { $0.delegate as? FileOperationHost }
+        let change = FileListChange(urls)
+        if hosts.contains(where: { $0.openFileURLs.contains { change.updated($0) == nil } }) {
+            let alert = NomooAlert()
+            alert.messageText = localized("Close open files in the selection first.")
+            if let window = hostWindow { alert.beginSheetModal(for: window) }
+            return
+        }
+        changingFiles = true
+        Task { [weak original = browser] in
+            let (completed, error) = await Task.detached(priority: .userInitiated) {
+                var moved = [URL]()
+                do {
+                    if let name {
+                        let target = try FileListChange.rename(urls[0], to: name)
+                        return (FileListChange(urls, renamed: target), nil as Error?)
+                    }
+                    for url in FileListChange.topLevel(urls) {
+                        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                        moved.append(url)
+                    }
+                    return (FileListChange(moved), nil as Error?)
+                } catch { return (FileListChange(moved), error) }
+            }.value
+            changingFiles = false
+            if !completed.removed.isEmpty {
+                for host in hosts { host.filesChanged(completed, excluding: self) }
+                filesChanged(completed, reveal: browser === original)
+            }
+            if let error, let window = hostWindow, window.attachedSheet == nil {
+                await NomooAlert.reporting(error).beginSheetModal(for: window)
+            }
+        }
+    }
+
+    func filesChanged(_ change: FileListChange, reveal: Bool = false) {
+        history = history.compactMap(change.updated)
+        guard let browser, let outline, openDocumentURL == nil else { return }
+        browser.recentDirectories = history
+        let oldRoot = outline.root
+        let selected = reveal ? change.renamed : outline.selectedURL.flatMap(change.updated)
+        if browser.filesChanged(change), !outline.showingResults {
+            if outline.root == oldRoot { outline.reloadDirectory() }
+            if let selected { outline.reveal(selected) }
+        }
+    }
+
     private func revealFile() {
         guard let browser, let file = outline?.selectedFile ?? currentURL else { return }
         browser.searchField.stringValue = ""
@@ -57,7 +291,7 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
         let base = ([browser.activeRoot].compactMap { $0 } + browser.projects)
             .first { file.path.hasPrefix($0.path + "/") } ?? file.deletingLastPathComponent()
         browser.navigate(base)
-        panel?.makeFirstResponder(outline)
+        hostWindow?.makeFirstResponder(outline)
     }
 
     @objc private func expandSearch() { browser?.expandSearch() }
@@ -66,33 +300,35 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
 
     private func saveLayout() {
         guard let panel, let sidebar, let split, split.bounds.width > 0 else { return }
-        if !previewHidden { dividerRatio = min(0.75,max(0.2,sidebar.frame.width / split.bounds.width)) }
-        preferences?.set(["hidden":previewHidden,"width":panel.frame.width,"height":panel.frame.height,
+        if !hidesDetails { dividerRatio = min(0.75,max(0.2,sidebar.frame.width / split.bounds.width)) }
+        preferences?.set(["hidden":detailsHidden,"width":panel.frame.width,"height":panel.frame.height,
                           "ratio":dividerRatio,"folders":history.map(\.path)],forKey:"FilesPanelState")
     }
 
     private func restoreDivider(_ split:NSSplitView) {
-        guard !previewHidden else { return }
+        guard !hidesDetails else { return }
         split.setPosition(max(180,min(split.bounds.width-280,split.bounds.width*dividerRatio)),ofDividerAt:0)
     }
-    @objc private func togglePreview(_ button: NSButton) {
-        guard let split, let detail = split.arrangedSubviews.last, !hasUnsavedEdits,
-              currentURL == nil || isTreePreview else { return }
+    @objc private func toggleDetails(_ button: NSButton) {
+        guard !narrow, currentURL == nil || detailsURL != nil else { return }
         saveLayout()
-        previewHidden.toggle()
-        button.state = previewHidden ? .off : .on
-        detail.isHidden = previewHidden
-        split.adjustSubviews()
-        if previewHidden {
-            previewTask?.cancel()
-            clearFile()
-        } else {
-            restoreDivider(split)
-            outline?.onPreview?(outline?.selectedFile)
-        }
+        detailsHidden.toggle()
+        button.state = detailsHidden ? .off : .on
+        updateDetailsVisibility()
     }
-    private var isTreePreview = false
-    private var previewTask: Task<Void,Never>?
+
+    private func updateDetailsVisibility() {
+        guard let split, let detail = split.arrangedSubviews.last, let outline,
+              currentURL == nil || detailsURL != nil, detail.isHidden != hidesDetails else { return }
+        split.setHoldingPriority(hidesDetails ? .defaultLow : .defaultHigh, forSubviewAt: 0)
+        detail.isHidden = hidesDetails
+        split.adjustSubviews()
+        restoreDivider(split)
+        showSelection(in: outline)
+    }
+
+    private var detailsURL: URL?
+    private var detailsTask: Task<Void,Never>?
     private var acceptFile: ((URL,Int?,Bool) -> Void)?
 
     func controlTextDidChange(_ notification: Notification) {
@@ -113,6 +349,10 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
     private func accept(_ url: URL, external: Bool = false) {
         guard let handler = acceptFile else { return }
         let line = browser?.line
+        if embedded != nil {
+            handler(url, line, external)
+            return
+        }
         closeIfAllowed { [weak self] closed in
             guard let self, closed else { return }
             remember(url.deletingLastPathComponent())
@@ -152,6 +392,7 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
     var isOpen: Bool { panel != nil }
     var isVisible: Bool { panel?.isVisible == true }
 
+    var openDocumentURL: URL? { detailsURL == nil ? currentURL : nil }
     var hasUnsavedEdits: Bool { pane?.dirty == true || pane?.isSaving == true }
 
     func canHandleShortcut(_ id: String) -> Bool {
@@ -163,7 +404,7 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
         guard !resolvingEdits else { return true }
         if let browser, let outline {
             switch id {
-            case "quickFileKey": panel?.makeFirstResponder(browser.searchField)
+            case "quickFileKey": hostWindow?.makeFirstResponder(browser.searchField)
             case "filesParent": browser.parentDirectory()
             case "filesFolder": goToFolder()
             case "filesRefresh":
@@ -188,7 +429,7 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
         let root = root.standardizedFileURL
         let sourceResponder = parent.firstResponder
         resolveEdits { [weak self, weak parent, weak sourceResponder] allowed in
-            guard let self, let parent, allowed, ensurePanel(in: parent), let split, let panel else { return }
+            guard let self, let parent, allowed, embedded != nil || ensurePanel(in: parent), let split else { return }
             clearFile()
             clearTree()
             let browser = picker ?? FileSearchModel(recent:[],root:root,exactRoot:true)
@@ -203,10 +444,12 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
             // Wait for the first result. Recents and search don't need a tree
             // listing, and resolution may pick a different directory entirely.
             let outline = FileOutline(root: root, loadImmediately: false)
+            outline.onRename = { [weak self] in self?.confirmChange([$0], rename: true) }
+            outline.onTrash = { [weak self] in self?.confirmChange($0, rename: false) }
             outline.onListingChanged = { [weak self] in self?.refreshNavigationHints() }
-            outline.onPreview = { [weak self, weak outline] _ in
+            outline.onSelection = { [weak self, weak outline] in
                 guard let self, let outline, self.outline === outline else { return }
-                previewSelection(in: outline)
+                showSelection(in: outline)
             }
             outline.onOpen = { [weak self, weak outline] url in
                 guard let self, let outline, self.outline === outline, !resolvingEdits else { return }
@@ -223,10 +466,20 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
             sidebar = column
             let field = browser.searchField
             field.delegate = self
-            let toggle = NSButton(image:NSImage(systemSymbolName:"sidebar.right",accessibilityDescription:localized("Show Preview"))!,target:self,action:#selector(togglePreview))
+            let toggle = NSButton(image:NSImage(systemSymbolName:"sidebar.right",accessibilityDescription:localized("Show File Details"))!,target:self,action:#selector(toggleDetails))
+            detailsToggle = toggle
+            narrow = (embedded?.bounds.width ?? panel?.contentLayoutRect.width ?? split.bounds.width) < Self.minimumWidthForDetails
+            toggle.isHidden = narrow
             toggle.bezelStyle = .inline
-            toggle.state = previewHidden ? .off : .on
+            toggle.state = detailsHidden ? .off : .on
             let row = NSStackView(views:[field,toggle])
+            let openTab = NSButton()
+            if openInTab != nil {
+                openTab.target = self
+                openTab.action = #selector(promote)
+                openTab.bezelStyle = .inline
+                row.addArrangedSubview(openTab)
+            }
             row.orientation = .horizontal
             row.spacing = 5
             field.setContentHuggingPriority(.defaultLow,for:.horizontal)
@@ -243,12 +496,16 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
             let choose = NSButton(title:"",target:self,action:#selector(selectFolder))
             refreshBrowserControls = { [weak browser] in
                 guard let browser else { return }
-                toggle.toolTip = localized("Show Preview")
+                let label = localized("Open in Tab")
+                openTab.image = NSImage(systemSymbolName:"rectangle.badge.plus",accessibilityDescription:label)
+                openTab.toolTip = label
+                openTab.setAccessibilityLabel(label)
+                toggle.toolTip = localized("Show File Details")
                 toggle.setAccessibilityLabel(toggle.toolTip)
                 up.toolTip = NomooShortcuts.tooltip(localized("Parent Folder"), "filesParent")
                 up.setAccessibilityLabel(localized("Parent Folder"))
                 partial.stringValue = localized("Partial results")
-                partial.toolTip = localized("File search excludes hidden files, packages, symbolic links and build folders. Up to 20,000 files.")
+                partial.toolTip = localized("Search includes dotfiles and skips version control metadata, packages, symbolic links and common dependency, cache and build folders. Up to 20,000 files.")
                 let multi = browser.projects.count > 1 && !browser.allProjects
                 expand.title = localized(multi ? "All Workspace Projects" : "Parent Folder")
                 choose.title = localized("Choose Folder…")
@@ -271,12 +528,14 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
                 scroll.topAnchor.constraint(equalTo:stack.bottomAnchor,constant:6),
                 scroll.leadingAnchor.constraint(equalTo:column.leadingAnchor),
                 scroll.trailingAnchor.constraint(equalTo:column.trailingAnchor),
-                scroll.bottomAnchor.constraint(equalTo:column.bottomAnchor),
-                column.widthAnchor.constraint(greaterThanOrEqualToConstant:180)
+                scroll.bottomAnchor.constraint(equalTo:column.bottomAnchor)
             ])
-            split.arrangedSubviews.last?.isHidden = previewHidden
+            let minimum = column.widthAnchor.constraint(greaterThanOrEqualToConstant:180)
+            if embedded != nil { minimum.priority = .defaultHigh }
+            minimum.isActive = true
+            split.arrangedSubviews.last?.isHidden = hidesDetails
             split.insertArrangedSubview(column, at: 0)
-            split.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
+            split.setHoldingPriority(hidesDetails ? .defaultLow : .defaultHigh, forSubviewAt: 0)
             split.adjustSubviews()
             restoreDivider(split)
             outline.sizeLastColumnToFit()
@@ -294,7 +553,7 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
                 outline.query = FileReference.splitLocation(text)?.name ?? text
                 outline.projectRoots = browser.allProjects ? browser.projects : []
                 outline.display(directory ?? root,matches:matches,message:message)
-                if empty && !previewHidden && currentURL == nil {
+                if empty && !hidesDetails && currentURL == nil {
                     let scope = browser.allProjects ? localized("All Workspace Projects") :
                         (directory.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? localized("Recent Files"))
                     showMessage(localized("Search Scope") + " · " + scope)
@@ -305,6 +564,8 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
                 }
                 refreshNavigationHints()
             }
+            if embedded != nil { return }
+            guard let panel else { return }
             previousResponder = sourceResponder
             panel.makeKeyAndOrderFront(nil)
             if focusSearch { panel.makeFirstResponder(browser.searchField) }
@@ -312,20 +573,31 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
         }
     }
 
-    private func previewSelection(in outline: FileOutline) {
-        previewTask?.cancel()
+    private func showSelection(in outline: FileOutline) {
         guard !resolvingEdits else { return }
         resolveEdits { [weak self, weak outline] allowed in
             guard let self, let outline, self.outline === outline else { return }
             guard allowed else { outline.restoreSelection(currentURL); return }
             clearFile()
-            // Use the latest selection after an asynchronous editor confirmation.
-            guard let url = outline.selectedFile, !previewHidden else { return }
-            previewTask = Task { [weak self, weak outline] in
-                try? await Task.sleep(nanoseconds:100_000_000)
-                guard !Task.isCancelled, let self, let outline, self.outline === outline,
-                      !resolvingEdits, outline.selectedFile == url, currentURL == nil else { return }
-                openDocument(url, line: browser?.line, fromTree: true)
+            split?.arrangedSubviews.last?.isHidden = hidesDetails
+            guard !hidesDetails else { return }
+            if outline.numberOfSelectedRows > 1 {
+                showMessage(localized("%ld items selected", outline.numberOfSelectedRows))
+                return
+            }
+            guard let url = outline.selectedURL else { return }
+            detailsURL = url
+            titleLabel?.stringValue = localized("File Details")
+            titleLabel?.isHidden = false
+            currentURL = outline.selectedFile
+            updateControls()
+            // Coalesce arrow-key navigation and keep filesystem work off the UI thread.
+            detailsTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(75))
+                guard !Task.isCancelled else { return }
+                let info = await Task.detached(priority: .userInitiated) { FileDetailsView.Info(url) }.value
+                guard !Task.isCancelled, let self, detailsURL == url else { return }
+                installBody(FileDetailsView(url: url, info: info))
             }
         }
     }
@@ -335,13 +607,13 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
     @discardableResult
     func showFile(_ url: URL, line: Int? = nil, in parent: NSWindow) -> Bool {
         guard !resolvingEdits, panel?.attachedSheet == nil, url.isLocalFileLocation else { return false }
-        previewTask?.cancel()
+        detailsTask?.cancel()
         let sourceResponder = parent.firstResponder
-        if self.parent === parent, !isTreePreview, currentURL == url.standardizedFileURL, let pane {
+        if self.parent === parent, currentURL == url.standardizedFileURL, let pane {
             previousResponder = sourceResponder
             if let line { goToLine(line) }
             panel?.makeKeyAndOrderFront(nil)
-            panel?.makeFirstResponder(pane.responder)
+            hostWindow?.makeFirstResponder(pane.responder)
             return true
         }
         resolveEdits { [weak self, weak parent, weak sourceResponder] allowed in
@@ -462,16 +734,43 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
             y: max(region.minY, min(parent.frame.midY - size.height / 2, region.maxY - size.height))
         ))
 
+        guard let content = panel.contentView else { return false }
+        WindowGlass.install(in:panel)
+        self.parent = parent
+        previousResponder = parent.firstResponder
+        self.panel = panel
+        panel.focusChanged = { [weak self] in self?.refreshNavigationHints() }
+        install(in: content)
+        parent.addChildWindow(panel, ordered: .above)
+        outsideClick.start(panel, includeOtherApps: includeOtherApps) { [weak self] in
+            guard let self, !resolvingEdits else { return }
+            dismissingOutside = true
+            closeIfAllowed { [weak self] allowed in
+                guard let self else { return }
+                dismissingOutside = false
+                let action = navigationAfterDismissal
+                navigationAfterDismissal = nil
+                action?(allowed)
+            }
+        }
+        return true
+    }
+
+    func embed(in content: NSView, parent: NSWindow) {
+        embedded = content
+        self.parent = parent
+        content.clipsToBounds = true
+        install(in: content)
+    }
+
+    private func install(in content: NSView) {
         let split = NSSplitView()
         split.isVertical = true
         split.dividerStyle = .thin
-        guard let content = panel.contentView else { return false }
-        WindowGlass.install(in:panel)
         split.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(split)
         content.addSubview(hints)
         hints.translatesAutoresizingMaskIntoConstraints = false
-        panel.focusChanged = { [weak self] in self?.refreshNavigationHints() }
         NSLayoutConstraint.activate([
             split.topAnchor.constraint(equalTo:content.safeAreaLayoutGuide.topAnchor),
             split.bottomAnchor.constraint(equalTo:hints.topAnchor, constant:-5),
@@ -520,9 +819,6 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
             body.trailingAnchor.constraint(equalTo: detail.trailingAnchor),
         ])
 
-        self.parent = parent
-        previousResponder = parent.firstResponder
-        self.panel = panel
         self.split = split
         self.body = body
         body.postsFrameChangedNotifications = true
@@ -533,19 +829,6 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
         refreshKeys()
         externalMenu = external
         updateControls()
-        parent.addChildWindow(panel, ordered: .above)
-        outsideClick.start(panel, includeOtherApps: includeOtherApps) { [weak self] in
-            guard let self, !resolvingEdits else { return }
-            dismissingOutside = true
-            closeIfAllowed { [weak self] allowed in
-                guard let self else { return }
-                dismissingOutside = false
-                let action = navigationAfterDismissal
-                navigationAfterDismissal = nil
-                action?(allowed)
-            }
-        }
-        return true
     }
 
     private let includeOtherApps: Bool
@@ -555,7 +838,7 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
         if includeOtherApps && !CommandLine.arguments.contains("--test-state-and-socket") {
             preferences = .standard
             let saved = preferences?.dictionary(forKey:"FilesPanelState")
-            previewHidden = saved?["hidden"] as? Bool ?? false
+            detailsHidden = saved?["hidden"] as? Bool ?? false
             dividerRatio = saved?["ratio"] as? Double ?? 0.305
             history = (saved?["folders"] as? [String] ?? []).prefix(6).map { URL(fileURLWithPath:$0,isDirectory:true) }
         }
@@ -587,7 +870,7 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
     }
 
     private func refreshNavigationHints() {
-        guard let panel else { return }
+        guard let panel = hostWindow else { return }
         let browsing = outline != nil && (panel.firstResponder === outline ||
             (browser?.searchField.currentEditor() != nil && panel.firstResponder === browser?.searchField.currentEditor()))
         let opens = browsing && outline?.selectedFile != nil
@@ -605,7 +888,7 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
         if browsing {
             hints.show([outline?.hasItems == true ? .init("↑↓", "Select") : nil,
                         outline?.hasFolders == true ? .init("←→", "Expand/Collapse") : nil,
-                        opens ? .init("↩", "Open to the Side") : nil, opens ? .binding("filesExternal","Open Externally") : nil, .init("Esc", "Close"),
+                        opens ? .init("↩", "Open to the Side") : nil, opens ? .binding("filesExternal","Open Externally") : nil, embedded == nil ? .init("Esc", "Close") : .binding("closeFocusedItem", "Close"),
                         .binding("filesParent","Parent Folder"), .binding("filesFolder","Go to Folder…"), .binding("filesRefresh","Refresh Files")])
         } else {
             hints.show([.binding("closeFocusedItem", "Close"),
@@ -617,26 +900,19 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
         if let url = currentURL { accept(url) }
     }
 
-    private func openDocument(_ url: URL, line: Int?, fromTree: Bool = false) {
+    private func openDocument(_ url: URL, line: Int?) {
         guard let body, url.isLocalFileLocation else { return }
         let url = url.standardizedFileURL
         clearFile()
-        isTreePreview = fromTree
         setFileTitle(url)
-        if fromTree { panel?.title = outline?.root.lastPathComponent ?? localized("Files") }
         let placeholder = DeferredFile(file: url, frame: body.bounds)
         loading = placeholder
         installBody(placeholder)
-        if !fromTree { panel?.makeFirstResponder(placeholder) }
+        hostWindow?.makeFirstResponder(placeholder)
         placeholder.load { [weak self, weak placeholder] result in
             guard let self, let placeholder, self.loading === placeholder else { return }
             self.loading = nil
-            let content = result.map { document in
-                var copy = document
-                if fromTree { copy.restrictToPreview() }
-                return copy
-            }
-            self.finishOpen(url, line: line, result: content, focus: self.panel?.firstResponder === placeholder)
+            self.finishOpen(url, line: line, result: result, focus: self.panel?.firstResponder === placeholder)
         }
     }
 
@@ -646,7 +922,7 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
             if let view = SystemFilePreview(file: url, result: result, frame: body.bounds) {
                 preview = view
                 installBody(view)
-                view.setPresented(true)
+                view.setPresented(presented)
                 updateControls()
                 return
             }
@@ -665,12 +941,12 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
                 guard let self, let reader, pane === reader,
                       let target = FileReference.destination(link, relativeTo: reader.fileURL.deletingLastPathComponent()) else { return }
                 if let openReference { openReference(target.url, target.line, external) }
-                else if target.url.isFileURL, let parent { showFile(target.url, line: target.line, in: parent) }
+                else if embedded == nil, target.url.isFileURL, let parent { showFile(target.url, line: target.line, in: parent) }
             }
             installBody(reader)
-            panel?.contentView?.layoutSubtreeIfNeeded()
-            reader.setPresented(true)
-            if focus { panel?.makeFirstResponder(reader.responder) }
+            hostWindow?.contentView?.layoutSubtreeIfNeeded()
+            reader.setPresented(presented)
+            if focus { hostWindow?.makeFirstResponder(reader.responder) }
         } catch {
             showMessage(error.localizedDescription)
         }
@@ -717,7 +993,9 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
     }
 
     private func clearFile() {
-        isTreePreview = false
+        detailsTask?.cancel()
+        detailsTask = nil
+        detailsURL = nil
         loading?.cancel()
         loading = nil
         preview?.setPresented(false)
@@ -731,7 +1009,7 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
         if let outline {
             panel?.title = outline.root.lastPathComponent
             titleLabel?.isHidden = true
-            showMessage(localized("Select a file to preview"))
+            if !hidesDetails && outline.numberOfSelectedRows == 0 { showMessage(localized("Select a file or folder to see details")) }
         } else {
             panel?.title = localized("Files")
         }
@@ -739,8 +1017,7 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
     }
 
     private func clearTree() {
-        previewTask?.cancel()
-        previewTask = nil
+        detailsToggle = nil
         browser?.stop()
         browser = nil
         refreshBrowserControls = nil
@@ -754,14 +1031,16 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
     }
 
     func refreshLanguage() {
-        guard panel != nil else { return }
+        guard panel != nil || embedded != nil else { return }
         jumpButton?.title = localized("Go to Line")
         refreshKeys()
         pane?.refreshLanguage()
         browser?.refreshLanguage()
         outline?.setAccessibilityLabel(localized("Workspace files"))
         externalMenu?.refreshLanguage()
-        if currentURL == nil {
+        if let outline, detailsURL != nil || outline.numberOfSelectedRows > 1 {
+            showSelection(in: outline)
+        } else if currentURL == nil {
             clearFile()
             titleLabel?.stringValue = localized("Select a file")
             // Re-render an empty search message without resetting the selected file.
@@ -787,10 +1066,10 @@ final class FileToolsController: NSObject, NSWindowDelegate, NSSearchFieldDelega
     private func goToLine(_ line: Int) {
         guard let pane, line > 0 else { return }
         pane.showSource(line: line)
-        panel?.makeFirstResponder(pane.responder)
+        hostWindow?.makeFirstResponder(pane.responder)
     }
 
-    // A read-only preview can leave synchronously. An editor must first
+    // File details can close synchronously. An editor must first
     // acknowledge any text still in WebKit. Only one action owns that reply.
     private func resolveEdits(_ completion: @escaping (Bool) -> Void) {
         guard !resolvingEdits, panel?.attachedSheet == nil else { completion(false); return }

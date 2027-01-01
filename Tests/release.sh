@@ -63,7 +63,7 @@ v$version-rc.3"
     (
         mkdir -p docs/releases docs/zh-CN
         for f in docs/releases/README.md docs/releases/README.zh-CN.md; do
-            printf '# Notes\n| v0.0.1 |\n' > "$f"
+            printf '# Notes\n| v0.0.1 |\n\nExample: https://github.com/Yunie9/Nomoo/blob/v100.0.0/docs/releases/v100.0.0/zh-CN.md\n' > "$f"
         done
         for f in CHANGELOG.md docs/zh-CN/CHANGELOG.md; do
             printf '# Changes\n## 0.0.1\n' > "$f"

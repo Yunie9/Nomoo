@@ -20,7 +20,7 @@ private final class FilePanelSmoke: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             do {
                 try await run()
-                print("PASS: file panel shortcuts, pending input on switch and close, save, hidden preview release, Markdown source fidelity, draft on hide and jump, static HTML, conflict recovery, dirty cancel/discard and focus restore")
+                print("PASS: file selection, copy, rename, trash cancellation, relative search, shortcuts, pending input on switch and close, save, responsive file details, Markdown source fidelity, draft on hide and jump, static HTML, conflict recovery, dirty cancel/discard and focus restore")
                 exit(0)
             } catch {
                 fputs("FAIL: \(error.localizedDescription)\n", stderr)
@@ -63,26 +63,46 @@ private final class FilePanelSmoke: NSObject, NSApplicationDelegate {
         let filesPanel = try require(parent.childWindows?.first,"Files")
         let results = try require(views(FileOutline.self,in:filesPanel.contentView).first,"results")
         try await waitUntil("automatic search") { results.selectedFile?.lastPathComponent == "lazy.txt" }
-        try await waitUntil("read-only preview") {
-            self.views(DocumentPane.self,in:filesPanel.contentView).contains { !$0.editing && $0.draft == "child" }
+        try await waitUntil("file details") {
+            self.views(FileDetailsView.self, in: filesPanel.contentView).first?.url.lastPathComponent == "lazy.txt"
         }
-        let previewSwitch = try require(views(NSButton.self,in:filesPanel.contentView).first { $0.toolTip == localized("Show Preview") }, "preview switch")
+        try check(views(DocumentPane.self, in: filesPanel.contentView).isEmpty &&
+                  views(SystemFilePreview.self, in: filesPanel.contentView).isEmpty, "selection does not load content")
+        let detailsSwitch = try require(views(NSButton.self,in:filesPanel.contentView).first { $0.toolTip == localized("Show File Details") }, "details switch")
         let selectedBeforeLanguageChange = results.selectedFile
         let query = picker.searchField.stringValue
         let originalLanguage = AppLanguage.current
         AppLanguage.current = .chinese
         controller.refreshLanguage()
-        try check(previewSwitch.toolTip == localized("Show Preview") &&
+        try check(detailsSwitch.toolTip == localized("Show File Details") &&
                   picker.scopeButton.accessibilityLabel() == localized("Search Scope") &&
                   picker.searchField.placeholderString == localized("Quick Open File") &&
                   picker.searchField.stringValue == query && results.selectedFile == selectedBeforeLanguageChange,
                   "changing language updates file controls without losing the search or selection")
         AppLanguage.current = originalLanguage
         controller.refreshLanguage()
-        previewSwitch.performClick(nil)
-        try check(views(DocumentPane.self,in:filesPanel.contentView).isEmpty,"hiding preview releases document")
-        previewSwitch.performClick(nil)
-        try await waitUntil("restore preview") { !self.views(DocumentPane.self,in:filesPanel.contentView).isEmpty }
+        let size = filesPanel.frame.size
+        detailsSwitch.performClick(nil)
+        try check(views(FileDetailsView.self, in: filesPanel.contentView).isEmpty,"hide details")
+        try check(filesPanel.frame.size == size, "hiding details keeps the window size")
+        filesPanel.setContentSize(NSSize(width: 550, height: 400))
+        filesPanel.layoutIfNeeded()
+        try check(detailsSwitch.isHidden, "narrow window hides toggle")
+        filesPanel.setContentSize(size)
+        filesPanel.layoutIfNeeded()
+        try check(!detailsSwitch.isHidden && detailsSwitch.state == .off &&
+                  results.selectedFile == selectedBeforeLanguageChange, "manual preference survives resize")
+        detailsSwitch.performClick(nil)
+        try await waitUntil("restore details") { !self.views(FileDetailsView.self, in: filesPanel.contentView).isEmpty }
+        filesPanel.setContentSize(NSSize(width: 550, height: 400))
+        filesPanel.layoutIfNeeded()
+        try check(views(FileDetailsView.self, in: filesPanel.contentView).isEmpty &&
+                  results.visibleRect.width > 500, "narrow file list fills the window")
+        filesPanel.setContentSize(size)
+        filesPanel.layoutIfNeeded()
+        try await waitUntil("wide window restores selection details") {
+            self.views(FileDetailsView.self, in: filesPanel.contentView).first?.url == selectedBeforeLanguageChange
+        }
         try check(press(filesPanel,"j",38,[.command,.option]),"reveal selected result")
         try await waitUntil("expanded file location") {
             !results.showingResults && results.selectedFile?.lastPathComponent == "lazy.txt"
@@ -96,6 +116,31 @@ private final class FilePanelSmoke: NSObject, NSApplicationDelegate {
         try await waitUntil("navigate down") { results.root.lastPathComponent == "Nested" && results.hasItems }
         try check(press(filesPanel,"\u{f700}",126,.command),"parent folder")
         try await waitUntil("navigate up") { results.root.lastPathComponent == root.lastPathComponent && results.hasItems }
+        filesPanel.makeFirstResponder(picker.searchField)
+        for (key, code) in [("t", 17), ("x", 7), ("t", 17)] {
+            let event = try require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: filesPanel.windowNumber, context: nil,
+                characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: UInt16(code)), "search keystroke")
+            filesPanel.sendEvent(event)
+        }
+        try await waitUntil("typed search keeps focus") {
+            picker.searchField.stringValue == "txt" && picker.searchField.currentEditor() === filesPanel.firstResponder &&
+                results.showingResults && results.numberOfRows == 2
+        }
+        filesPanel.layoutIfNeeded()
+        let resultCell = try require(results.view(atColumn: 0, row: 0, makeIfNecessary: true), "search result")
+        let fields = views(NSTextField.self, in: resultCell)
+        try check(fields.count == 2 && !fields[0].frame.intersects(fields[1].frame) &&
+                  fields.allSatisfy { $0.maximumNumberOfLines == 1 && resultCell.bounds.contains($0.frame) },
+                  "name and directory fit on separate lines")
+        picker.searchField.stringValue = root.lastPathComponent
+        picker.refreshResults()
+        try await waitUntil("scope name does not match every file") {
+            self.views(NSTextField.self, in: results).contains { $0.stringValue == localized("No matching files") }
+        }
+        picker.searchField.stringValue = "./nested/lazy.txt"
+        picker.refreshResults()
+        try await waitUntil("relative path search") { results.selectedFile?.lastPathComponent == "lazy.txt" }
         picker.searchField.stringValue = "test file.txt:2"
         picker.refreshResults()
         try await waitUntil("match after refresh") { results.selectedFile?.lastPathComponent == "test file.txt" }
@@ -122,14 +167,17 @@ private final class FilePanelSmoke: NSObject, NSApplicationDelegate {
                 .contains { $0.stringValue == "lazy.txt" }
         }
 
+        try await checkFileActions(try require(outline as? FileOutline, "outline"), panel, root, child, source)
         outline.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
         outline.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
-        try await waitUntil("selection loads latest file in shared editor") {
-            self.views(DocumentPane.self, in: panel.contentView).contains { $0.draft == "child" && $0.codeView != nil }
+        try await waitUntil("details follow latest selection") {
+            self.views(FileDetailsView.self, in: panel.contentView).first?.url.lastPathComponent == "lazy.txt"
         }
-        try check(panel.firstResponder === outline && !controller.hasUnsavedEdits, "preview preserves tree focus")
+        try check(panel.firstResponder === outline && !controller.hasUnsavedEdits, "details preserve tree focus")
         outline.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-        try check(views(DocumentPane.self, in: panel.contentView).isEmpty, "directory clears preview")
+        try await waitUntil("folder details") {
+            self.views(FileDetailsView.self, in: panel.contentView).first?.url.lastPathComponent == "Nested"
+        }
         try check(controller.showFile(source, line: 2, in: parent), "opens the specified line")
         try await waitUntil("Monaco document installed") { !self.views(DocumentPane.self, in: panel.contentView).isEmpty }
         let pane = try require(views(DocumentPane.self, in: panel.contentView).first, "Monaco document installed")
@@ -409,7 +457,7 @@ private final class FilePanelSmoke: NSObject, NSApplicationDelegate {
         let media = root.appendingPathComponent("Documents", isDirectory: true)
         try files.createDirectory(at: media, withIntermediateDirectories: true)
         let note = media.appendingPathComponent("Guide.md")
-        try Data("# Nomoo\n\nSelect a file to preview it.\n\n- Markdown\n- HTML\n- Code".utf8).write(to: note)
+        try Data("# Nomoo\n\nSelect a file to see details.\n\n- Markdown\n- HTML\n- Code".utf8).write(to: note)
         try Data("{\\rtf1 Hello}".utf8).write(to: media.appendingPathComponent("Text.rtf"))
         var opened: URL?
         controller.showTree(root: media, in: parent) { url, _, _ in opened = url }
@@ -417,25 +465,20 @@ private final class FilePanelSmoke: NSObject, NSApplicationDelegate {
         let tree = try require(views(FileOutline.self, in: browser.contentView).first, "file list")
         try await waitUntil("media listing") { tree.numberOfRows == 2 }
         tree.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
-        try await waitUntil("system preview") { !self.views(SystemFilePreview.self, in: browser.contentView).isEmpty }
+        try await waitUntil("RTF details") {
+            self.views(FileDetailsView.self, in: browser.contentView).first?.url.lastPathComponent == "Text.rtf"
+        }
+        try check(views(SystemFilePreview.self, in: browser.contentView).isEmpty, "no Quick Look on selection")
         try check(controller.canHandleShortcut("openExternal") && controller.canHandleShortcut("chooseExternal")
-                  && !controller.canHandleShortcut("save"), "Quick Look exposes only the available file actions")
+                  && !controller.canHandleShortcut("save"), "details expose only available file actions")
         tree.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-        try await waitUntil("rendered Markdown from tree") {
-            self.views(DocumentPane.self, in: browser.contentView).contains { $0.isMarkdown && $0.ready && $0.web != nil }
+        try await waitUntil("Markdown details") {
+            self.views(FileDetailsView.self, in: browser.contentView).first?.url.lastPathComponent == "Guide.md"
         }
         try check(opened == nil && browser.firstResponder === tree, "single click stays in browser")
         let footer = try require(browser.contentView?.subviews.compactMap { $0 as? ShortcutHint }.first, "browser hints")
         try check(footer.accessibilityLabel()?.contains("↩") == true, "tree exposes Return")
-        let displayed = try require(views(DocumentPane.self, in: browser.contentView).first, "preview hints")
-        browser.layoutIfNeeded()
-        try check(!displayed.editButton.isEnabled && !displayed.editing && displayed.editButton.image == nil,
-                  "read-only preview omits unavailable editing shortcut")
-        let savedKeys = NomooShortcuts.current
-        NomooShortcuts.current = try NomooShortcuts.validated(["toggleEditing":""])
-        browser.layoutIfNeeded()
-        try check(displayed.editButton.image == nil, "unbound action removes key")
-        NomooShortcuts.current = savedKeys
+        try check(views(DocumentPane.self, in: browser.contentView).isEmpty, "no Markdown editor on selection")
         try check(tree.sendAction(tree.doubleAction, to: tree.target), "double action")
         try check(opened?.resolvingSymlinksInPath() == note.resolvingSymlinksInPath() && !controller.isVisible, "handoff expected \(note), got \(String(describing: opened)), visible \(controller.isVisible)")
         controller.showTree(root: media, in: parent) { url, _, _ in opened = url }
@@ -449,7 +492,88 @@ private final class FilePanelSmoke: NSObject, NSApplicationDelegate {
         try clickBlank(parent)
         try check(!transient.isVisible && !controller.isVisible && parent.childWindows?.contains(transient) != true,
                   "outside click closes and detaches the browser")
+        try await checkDotfileSearch(in: root)
         parent.close()
+    }
+
+    private func checkDotfileSearch(in root: URL) async throws {
+        let folder = root.appendingPathComponent("Dotfiles", isDirectory: true)
+        let manager = FileManager.default
+        for path in [".env", ".gitignore", ".github/workflows/ci.yml", "sub/.env.local",
+                     ".git/objects/.env", ".build/.env", "node_modules/.env"] {
+            let url = folder.appendingPathComponent(path)
+            try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: url)
+        }
+        let picker = FileSearchModel(recent: [], root: folder, exactRoot: true)
+        var opened: URL?
+        controller.showTree(root: folder, in: parent, picker: picker, focusSearch: true) { url, _, _ in opened = url }
+        let panel = try require(parent.childWindows?.first, "dotfile browser")
+        let list = try require(views(FileOutline.self, in: panel.contentView).first, "dotfile list")
+        for (key, code) in [(".", 47), ("e", 14), ("n", 45), ("v", 9)] {
+            let event = try require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: UInt16(code)), "dotfile key")
+            panel.sendEvent(event)
+        }
+        try await waitUntil("typed .env finds exact and nested dotfiles only") {
+            list.numberOfRows == 2 && list.selectedFile?.lastPathComponent == ".env"
+        }
+        for (query, path) in [("gitignore", ".gitignore"), ("./.github/workflows/ci.yml", ".github/workflows/ci.yml"),
+                              ("sub/.env", "sub/.env.local"), (".gitignore", ".gitignore")] {
+            picker.searchField.stringValue = query
+            picker.refreshResults()
+            try check(list.numberOfRows == 1 && list.selectedFile?.path == folder.appendingPathComponent(path).standardizedFileURL.path,
+                      "search for " + query)
+        }
+        list.openSelected()
+        try check(opened?.lastPathComponent == ".gitignore", "open the selected dotfile")
+    }
+
+    private func checkFileActions(_ list: FileOutline, _ panel: NSWindow, _ root: URL, _ child: URL, _ source: URL) async throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        list.selectRowIndexes(IndexSet(integersIn: 1...2), byExtendingSelection: false)
+        let lazy = child.appendingPathComponent("lazy.txt")
+        try check(list.numberOfSelectedRows == 2 && list.selectedFile == nil && list.selectedURL == nil, "multiple selection")
+        list.copySelection(paths: false, to: pasteboard)
+        try check(pasteboard.string(forType: .string) == "lazy.txt\ntest file.txt", "copy names in row order")
+        list.copySelection(paths: true, to: pasteboard)
+        try check(pasteboard.string(forType: .string) == lazy.path + "\n" + source.path, "copy full paths")
+        try check(FileListChange.topLevel([child, lazy, source]) == [child, source], "exclude selected descendants")
+        let rect = list.rect(ofRow: 1)
+        let rightClick = NSEvent.mouseEvent(with: .rightMouseDown, location: list.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1)!
+        let menu = try require(list.menu(for: rightClick), "selection menu")
+        try check(list.numberOfSelectedRows == 2 && menu.item(withTitle: "Rename")?.isEnabled == false, "preserve multiple selection")
+        let trash = try require(menu.item(withTitle: "Move to Trash"), "trash action")
+        menu.performActionForItem(at: menu.index(of: trash))
+        try await respond("Cancel", in: panel)
+        try check(FileManager.default.fileExists(atPath: source.path), "cancel trash")
+        let recent = FileSearchModel(recent: [lazy, source], root: nil)
+        var matches: [URL]?
+        recent.browse { _, files, _ in matches = files }
+        recent.filesChanged(FileListChange([child], renamed: root.appendingPathComponent("New", isDirectory: true)))
+        try check(matches?.first?.path == root.appendingPathComponent("New/lazy.txt").path, "recent paths follow directory rename")
+        recent.filesChanged(FileListChange([source]))
+        try check(matches?.count == 1, "trash removes recent entry")
+        recent.stop()
+        for invalid in ["", ".", "..", "../escape", "Nested"] {
+            do {
+                _ = try FileListChange.rename(source, to: invalid)
+                try check(false, "invalid rename or destination exists")
+            } catch let error as CocoaError { try check(error.code == .fileWriteInvalidFileName || error.code == .fileWriteFileExists, "rename error") }
+        }
+        for (file, name) in [(lazy, "changed.txt"), (child.appendingPathComponent("changed.txt"), "lazy.txt")] {
+            list.onRename?(file)
+            try await respond("Rename", in: panel) { sheet in
+                let field = try self.require(self.views(NSTextField.self, in: sheet.contentView).first { $0.isEditable }, "name field")
+                field.stringValue = name
+            }
+            try await waitUntil("renamed nested selection") { list.selectedFile?.lastPathComponent == name }
+        }
+        panel.makeFirstResponder(list)
     }
 
     private func waitUntil(_ label: String, _ condition: () -> Bool) async throws {

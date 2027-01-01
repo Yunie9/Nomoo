@@ -38,7 +38,7 @@ A Workspace contains Desks. Each Desk holds one screen of content, and each Tab 
 | `desk` | `desk_` | `workspaceId`, `focusedTabId`, `children` (Tab IDs in layout order), and `layoutRootId` (a pane or split ID). |
 | `split` | `split_` | `axis`, `ratio`, and `children`. Each of the two children points to a pane or another split. |
 | `pane` | `pane_` | `children` lists the pane's Tab IDs. `selectedTabId` identifies the Tab selected in that pane. |
-| `tab` | `tab_` | `workspaceId`, `deskId`, `paneId`, `kind` (`terminal` or `file`), and, where applicable, `sessionId` and `path`. |
+| `tab` | `tab_` | `workspaceId`, `deskId`, `paneId`, `kind` (`terminal`, `file`, `files` or `activity`), and, where applicable, `sessionId` and `path`. |
 | `session` | `ses_` | `tabId` points to the terminal Tab that owns this session. Restarting the terminal in the same Tab creates a new session ID. |
 
 To group Tabs by Desk, read each Desk's `children`. To reconstruct the screen layout, start at `layoutRootId` and follow the tree, reading the Tab order when you reach each pane. To reuse a layout, use [`layout export` and `layout apply`](CLI-LAYOUT.md).
@@ -49,8 +49,8 @@ In a two-column layout, two Tabs can have `visible` set to true at the same time
 
 - `selected` indicates whether the Tab is selected in its own pane.
 - `visible` indicates whether the Tab is on display in the window's current Workspace and Desk. This value stays the same if another app covers the window.
-- `focused` indicates whether the Tab's terminal or file view is receiving keyboard input. A Desk retains its `focusedTabId` after you switch away.
-- `loaded` indicates whether Nomoo has created the terminal or file view. `unread` indicates unread activity. Listing Tabs never starts an unloaded terminal.
+- `focused` indicates whether the Tab's terminal, file or tool view is receiving keyboard input. A Desk retains its `focusedTabId` after you switch away.
+- `loaded` indicates whether Nomoo has created the terminal, file or tool view. `unread` indicates unread activity. Listing Tabs never starts an unloaded terminal.
 
 `here` returns the calling Tab's object with an additional `tabId` field equal to `id`. Single-object queries such as `here`, `tab get`, and `session get` can include the `cwd` reported by the terminal. Bulk queries skip directory collection. Optional fields may be absent. For example, a file Tab has no `sessionId`.
 

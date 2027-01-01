@@ -100,7 +100,7 @@ final class WorkspaceTitles {
                             if let file = tab.file {
                                 if infer { directories.files.insert(file.deletingLastPathComponent().path) }
                                 if summary.firstFile == nil { summary.firstFile = tab }
-                            } else {
+                            } else if tab.isTerminal {
                                 let view = terminal(tab.id)
                                 let path = view?.reportedDirectory ?? tab.directory.path
                                 if infer { directories.terminals.insert(path) }

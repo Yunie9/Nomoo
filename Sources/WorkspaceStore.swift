@@ -233,7 +233,8 @@ struct WorkspaceStore {
                 }
                 for tab in pane.tabs {
                     guard tabs.insert(tab.id).inserted, tab.directory.isLocalFileLocation, tab.file?.isLocalFileLocation != false,
-                          tab.file != nil || histories.insert(tab.historyID ?? tab.id).inserted else {
+                          tab.tool == nil || (tab.file == nil && tab.historyID == nil),
+                          !tab.isTerminal || histories.insert(tab.historyID ?? tab.id).inserted else {
                         throw invalid
                     }
                 }

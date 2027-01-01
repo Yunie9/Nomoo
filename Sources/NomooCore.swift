@@ -73,7 +73,7 @@ struct NomooCore {
                                 t.workspaceId = ws.id
                                 t.deskId = d.id
                                 t.paneId = p.id
-                                t.kind = tab.file == nil ? "terminal" : "file"
+                                t.kind = tab.tool?.rawValue ?? (tab.isTerminal ? "terminal" : "file")
                                 t.path = tab.file?.path
                                 t.title = window.displayTitle(tab)
                                 t.status = tab.status

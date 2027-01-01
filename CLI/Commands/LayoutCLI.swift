@@ -27,6 +27,7 @@ extension CoreCLI {
     nomoo layout check FILE | layout apply FILE [--workspace WORKSPACE]
     Layout edits keep focus. Ratio is the new pane's share (0.1–0.9), or the resized pane's share.
     Use - for stdin. Relative paths use the template's directory or --cwd.
+    Tab types are terminal, file, files (file browser) and activity. Tool tabs start no shell.
     """
 
     static func layout(_ args: [String]) throws {

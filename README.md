@@ -30,6 +30,8 @@ Start Codex or OpenCode just as you do today, with your own settings and approva
 
 **Switch tasks.** Move between Desks with <kbd>⌘[</kbd> and <kbd>⌘]</kbd>. Each keeps its tabs, splits and focus. Your commands keep running.
 
+**Arrange your tools.** Drag a tab to another Desk or move the entire Desk to another Workspace. Press <kbd>⇧⌘E</kbd>, choose **Open in Tab** and drag Files beside a terminal.
+
 **Review changes.** ⌘-click `report.py:16` in terminal output to open the file at line 16. Edit code or preview Markdown and HTML right there. ⇧⌘-click to open the file in your preferred app.
 
 **Return to the right prompt.** Scripts and agent hooks can [set a status or send a notification](docs/NOTIFICATIONS.md) through the CLI without taking focus. Press <kbd>⇧⌘U</kbd> to jump to the tab that sent the latest unread notification.

@@ -30,7 +30,7 @@ python3 Tests/workflows.py "$app/Contents/MacOS/Nomoo" "$app/Contents/Helpers/no
 | 脚本 | 覆盖范围 |
 |---|---|
 | [workflows.py](../../Tests/workflows.py) | ID 与元数据、会话定位、后台任务、通知与跨窗口跳转 |
-| [cli_control.py](../../Tests/cli_control.py) | 批处理、关闭期间的查询和操作、重复关闭、终端访问限制与输出保存开关 |
+| [cli_control.py](../../Tests/cli_control.py) | 路径简写、批处理、关闭期间的查询和操作、重复关闭、终端访问限制与输出保存开关 |
 | [workspace_recovery.py](../../Tests/workspace_recovery.py) | 归档与重开中断、归档不可写时保留前台任务、最后一个工作区归档后的替代工作区、写锁、保存失败、重试与冷启动 |
 | [quit_recovery.py](../../Tests/quit_recovery.py) | 退出时保存失败、保留输入、重试和快速退出 |
 | [layout_cli.py](../../Tests/layout_cli.py) | 分屏、跨工作台移动、文件别名冲突 |
@@ -53,8 +53,8 @@ swift Tests/StartupFocus.swift --open-folder
 
 | 命令 | 覆盖范围 |
 |---|---|
-| `sh scripts/test-file-panel.sh` | 搜索与文件树、预览释放、语言切换、外部应用选择、输入组合与保存 |
-| `sh scripts/test-editor-menu.sh` | 中英文菜单、快捷键修改和重置、编辑器与分屏按键冲突 |
+| `sh scripts/test-file-panel.sh` | 相对路径与隐藏文件搜索、多选、复制、重命名、取消移到废纸篓、文件详情与窄窗布局、语言切换、外部应用选择、输入组合与保存 |
+| `sh scripts/test-editor-menu.sh` | 中英文菜单和离线指南、快捷键修改和重置、编辑器与分屏按键冲突 |
 | `sh scripts/test-format.sh` | 内置及外部格式化、选区、撤销、超时与草稿保护，安装了 gofmt 时也测 Go |
 
 单独检查编码、换行、文件引用、冲突副本与异步保存时运行以下用例。`Tests/Fixtures/FileMarkdown.swift` 只用于原生 Markdown 回归用例，应用内富文本使用 Milkdown。
@@ -78,7 +78,7 @@ swiftc -parse-as-library Sources/WindowGlass.swift Sources/File*.swift Sources/Q
 .build/monaco-smoke/check --idle
 ```
 
-单独检查双 Shift 手势、目录推导、搜索范围切换、命令面板与回车执行时运行以下用例。
+单独检查双 Shift 手势、目录推导、搜索范围切换、跨项目相对路径和绝对路径匹配、命令面板与回车执行时运行以下用例。
 
 ```sh
 mkdir -p .build
@@ -108,8 +108,9 @@ swiftc -parse-as-library CLI/Shared/WorkspaceRootResolver.swift Sources/FileSear
 
 | 模式 | 重点 |
 |---|---|
-| `--split-guards` | 目标缺失、模拟输入法组字、弹窗、空间不足时保留原有标签与焦点 |
-| `--sidebar`、`--buttons` | 常显与普通标签、收起与内联、数字键提示、状态与未读、自动标题、窄分屏、标签焦点、关闭确认 |
+| `--tool-tabs` | 工作区排序、工作台与标签跨工作区移动、展开收起不选中、双击侧栏空白处、侧栏空白处拖动新建工作台、面板转标签、保留查询、分屏和快照恢复 |
+| `--split-guards` | 标签宽度、溢出菜单、排序、边缘滚动与取消、中央与四边落点。目标缺失、模拟输入法组字、弹窗、空间不足时保留原有标签与焦点 |
+| `--sidebar`、`--buttons` | 常显与普通标签、双击工作区和工作台标题、收起与内联、数字键提示、状态与未读、自动标题、窄分屏、标签焦点、关闭确认 |
 | `--activity`、`--context` | 通知与状态、搜索、已读、定位、快捷键、终端环境中的 ID |
 | `--navigation`、`--links` | 前进后退、文件搜索、跨行路径、右侧打开、Markdown 与 HTML 预览及源码切换 |
 | `--file-io`、`--editor-close`、`--closing-edits` | 文件复用、冲突另存、切换时的读取、关窗快照准备后到达的 Monaco 输入、取消关闭与保留草稿的保存 |
@@ -123,6 +124,6 @@ swiftc -parse-as-library CLI/Shared/WorkspaceRootResolver.swift Sources/FileSear
 
 每次运行使用独立报告目录。失败时查看命令打印的 `result.txt` 路径。`awaiting_activation` 表示仍在等待窗口激活，`activation_unavailable` 表示测试未取得前台焦点。提交问题前请从报告和截图中移除私有路径和终端内容。
 
-检查原生输入时，将构建变量 `NOMOO_WORKSPACE_SMOKE=1` 换为 `NOMOO_INPUT_SMOKE=1`，运行生成的可执行文件时只传报告路径。检查真实 PTY 的输入、隐藏输出和释放时，改用 `NOMOO_TERMINAL_LIFECYCLE_SMOKE=1`，运行时无需参数，结果写到控制台。
+检查原生输入（含私有剪贴板的多文件参数、临时图片与多行粘贴取消）时，将构建变量 `NOMOO_WORKSPACE_SMOKE=1` 换为 `NOMOO_INPUT_SMOKE=1`，运行生成的可执行文件时只传报告路径。检查真实 PTY 的输入、隐藏输出和释放时，改用 `NOMOO_TERMINAL_LIFECYCLE_SMOKE=1`，运行时无需参数，结果写到控制台。
 
 修改界面后参照[界面设计规范](DESIGN.md#6-新增页面验收)检查实际渲染和交互。模拟输入事件无法替代真实输入法候选、VoiceOver、Finder 拖放和系统通知验收。

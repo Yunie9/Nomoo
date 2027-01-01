@@ -31,7 +31,12 @@ final class FileOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDe
     private var revealTarget: URL?
     private var resultFiles = [URL]()
     private var resultEntries = [Int:Entry]()
-    var selectedURL: URL? { selectedRow < 0 ? nil : (item(atRow:selectedRow) as? Entry)?.url }
+    var selectedURLs: [URL] {
+        selectedRowIndexes.compactMap { (item(atRow: $0) as? Entry)?.url }
+    }
+    var selectedURL: URL? { numberOfSelectedRows == 1 ? (item(atRow: selectedRow) as? Entry)?.url : nil }
+    var onRename: ((URL) -> Void)?
+    var onTrash: (([URL]) -> Void)?
 
     func reveal(_ file: URL) {
         revealTarget = file
@@ -87,7 +92,7 @@ final class FileOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDe
         reloadData()
         restoringSelection = false
         if hasItems { selectRowIndexes(IndexSet(integer:0), byExtendingSelection:false); scrollRowToVisible(0) }
-        else { onPreview?(nil) }
+        else { onSelection?() }
         onListingChanged?()
     }
 
@@ -101,10 +106,10 @@ final class FileOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDe
     private(set) var hasItems = false
     private(set) var hasFolders = false
     var selectedFile: URL? {
-        guard selectedRow >= 0, let entry = item(atRow: selectedRow) as? Entry, !entry.isDirectory else { return nil }
+        guard numberOfSelectedRows == 1, let entry = item(atRow: selectedRow) as? Entry, !entry.isDirectory else { return nil }
         return entry.url?.standardizedFileURL
     }
-    var onPreview: ((URL?) -> Void)?
+    var onSelection: (() -> Void)?
     var onOpen: ((URL) -> Void)?
     private var rootEntry: Entry
     private let loadingEntry = Entry(title: localized("Loading…"))
@@ -118,6 +123,7 @@ final class FileOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDe
         addTableColumn(column)
         outlineTableColumn = column
         headerView = nil
+        allowsMultipleSelection = true
         rowSizeStyle = .medium
         style = .inset
         indentationPerLevel = 14
@@ -157,17 +163,42 @@ final class FileOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDe
         (item as? Entry)?.url != nil
     }
 
+    private final class ResultCell: NSTableCellView {
+        let directory = NSTextField(labelWithString: "")
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        showingResults && (item as? Entry)?.url != nil ? 39 : outlineView.rowHeight
+    }
+
+    private func highlighted(_ text: String, size: CGFloat) -> NSAttributedString {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingMiddle
+        let label = NSMutableAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: size), .paragraphStyle: style
+        ])
+        for word in query.split(whereSeparator: \.isWhitespace).prefix(8) {
+            let range = (text as NSString).range(of: String(word), options: .caseInsensitive)
+            if range.location != NSNotFound {
+                label.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: size), range: range)
+            }
+        }
+        return label
+    }
+
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let entry = item as? Entry else { return nil }
-        let id = NSUserInterfaceItemIdentifier("file-title")
+        let result = showingResults && entry.url != nil
+        let id = NSUserInterfaceItemIdentifier(result ? "file-result" : "file-title")
         let cell: NSTableCellView
         if let reused = makeView(withIdentifier: id, owner: self) as? NSTableCellView {
             cell = reused
         } else {
-            cell = NSTableCellView()
+            cell = result ? ResultCell() : NSTableCellView()
             cell.identifier = id
             let icon = NSImageView()
             let label = NSTextField(labelWithString: "")
+            label.maximumNumberOfLines = 1
             label.lineBreakMode = .byTruncatingMiddle
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             for view in [icon, label] {
@@ -183,23 +214,30 @@ final class FileOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDe
                 icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                 label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
                 label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
-                label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+                label.centerYAnchor.constraint(equalTo: cell.centerYAnchor, constant: result ? -8 : 0)
             ])
+            if let cell = cell as? ResultCell {
+                let directory = cell.directory
+                directory.translatesAutoresizingMaskIntoConstraints = false
+                directory.maximumNumberOfLines = 1
+                directory.lineBreakMode = .byTruncatingMiddle
+                directory.textColor = .secondaryLabelColor
+                directory.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                cell.addSubview(directory)
+                NSLayoutConstraint.activate([
+                    directory.leadingAnchor.constraint(equalTo: label.leadingAnchor),
+                    directory.trailingAnchor.constraint(equalTo: label.trailingAnchor),
+                    directory.centerYAnchor.constraint(equalTo: cell.centerYAnchor, constant: 9)
+                ])
+            }
         }
-        if showingResults, let file = entry.url {
+        if let cell = cell as? ResultCell, let file = entry.url {
             let path = file.deletingLastPathComponent().path
             let base = projectRoots.first { path == $0.path || path.hasPrefix($0.path + "/") }
             let prefix = (base?.deletingLastPathComponent() ?? root).path + "/"
             let detail = path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
-            let label = NSMutableAttributedString(string:file.lastPathComponent)
-            if base != nil || path != root.path {
-                label.append(NSAttributedString(string:"   ·   " + detail,attributes:[.foregroundColor:NSColor.secondaryLabelColor,.font:NSFont.systemFont(ofSize:11)]))
-            }
-            for word in query.split(separator:" ").prefix(8) {
-                let range = (label.string as NSString).range(of:String(word),options:.caseInsensitive)
-                if range.location != NSNotFound { label.addAttribute(.font,value:NSFont.boldSystemFont(ofSize:13),range:range) }
-            }
-            cell.textField?.attributedStringValue = label
+            cell.textField?.attributedStringValue = highlighted(file.lastPathComponent, size: 13)
+            cell.directory.attributedStringValue = highlighted(path == root.path ? root.lastPathComponent : detail, size: 11)
         } else { cell.textField?.stringValue = entry.title }
         cell.textField?.textColor = entry.url == nil ? .secondaryLabelColor : .labelColor
         cell.imageView?.image = entry.url.map { NSWorkspace.shared.icon(for: entry.isDirectory ? .folder :
@@ -222,15 +260,66 @@ final class FileOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDe
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !restoringSelection else { return }
-        guard selectedRow >= 0, let entry = item(atRow: selectedRow) as? Entry else {
-            onPreview?(nil)
-            return
-        }
-        onPreview?(entry.isDirectory ? nil : entry.url)
+        onSelection?()
     }
 
     func outlineViewItemWillExpand(_ notification: Notification) {
         if let entry = notification.userInfo?["NSObject"] as? Entry { load(entry) }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let index = row(at: convert(event.locationInWindow, from: nil))
+        guard index >= 0, (item(atRow: index) as? Entry)?.url != nil else { return nil }
+        if !selectedRowIndexes.contains(index) {
+            selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        }
+        window?.makeFirstResponder(self)
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func add(_ title: String, _ symbol: String, _ action: Selector) -> NSMenuItem {
+            let item = menu.addItem(withTitle: localized(title), action: action, keyEquivalent: "")
+            item.target = self
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            return item
+        }
+        add("Rename", "pencil", #selector(renameSelection)).isEnabled = numberOfSelectedRows == 1
+        menu.addItem(.separator())
+        _ = add("Copy File Name", "doc.on.doc", #selector(copyNames))
+        _ = add("Copy File Path", "link", #selector(copyPaths))
+        menu.addItem(.separator())
+        _ = add("Move to Trash", "trash", #selector(trashSelection))
+        return menu
+    }
+
+    func copySelection(paths: Bool, to pasteboard: NSPasteboard) {
+        let urls = selectedURLs
+        guard !urls.isEmpty else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(urls.map { paths ? $0.path : $0.lastPathComponent }.joined(separator: "\n"), forType: .string)
+    }
+
+    @objc private func copyNames() { copySelection(paths: false, to: .general) }
+    @objc private func copyPaths() { copySelection(paths: true, to: .general) }
+    @objc private func renameSelection() {
+        if let url = selectedURL { onRename?(url) }
+    }
+    @objc private func trashSelection() {
+        if numberOfSelectedRows > 0 { onTrash?(selectedURLs) }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder === self {
+            let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            if flags == .command && event.keyCode == 51 {
+                if !event.isARepeat { trashSelection() }
+                return true
+            }
+            if flags == [.command, .option] && event.charactersIgnoringModifiers?.lowercased() == "c" {
+                copyPaths()
+                return true
+            }
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -242,7 +331,7 @@ final class FileOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDe
     }
 
     @objc func openSelected() {
-        guard selectedRow >= 0, let entry = item(atRow: selectedRow) as? Entry, let url = entry.url else { return }
+        guard numberOfSelectedRows == 1, let entry = item(atRow: selectedRow) as? Entry, let url = entry.url else { return }
         if entry.isDirectory {
             if isItemExpanded(entry) { collapseItem(entry) }
             else { expandItem(entry) }

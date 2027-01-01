@@ -103,6 +103,10 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
             Task { await checkCloseRecovery(window, original) }
             return
         }
+        if CommandLine.arguments.last == "--tool-tabs" {
+            Task { await checkToolTabs(window, original) }
+            return
+        }
         if CommandLine.arguments.last == "--split-guards" {
             checkSplitGuards(window, original)
             finish(true)
@@ -206,7 +210,7 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
             guard let label = sidebar.subviews.first(where: { $0.identifier?.rawValue == "developmentLabel" }) as? NSTextField,
                   label.stringValue == "DEV", !label.isHidden,
                   label.frame.width >= label.fittingSize.width, label.frame.maxX <= 180 - 72,
-                  sidebar.hitTest(NSPoint(x: label.frame.midX, y: label.frame.midY)) is SidebarDragArea
+                  sidebar.hitTest(NSPoint(x: label.frame.midX, y: label.frame.midY)) is WindowDragArea
             else { finish(false) }
             window.toggleSidebar()
             window.window.layoutIfNeeded()
@@ -337,7 +341,7 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
                     strip.layoutSubtreeIfNeeded()
                 }
                 narrowStrip()
-                guard strip.subviews[0].frame.width >= 156, strip.bounds.contains(strip.subviews[0].frame),
+                guard strip.subviews[0].frame.width >= TabStrip.minimumWidth, strip.bounds.contains(strip.subviews[0].frame),
                       let wheel = CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:2,
                                           wheel1:0,wheel2:-150,wheel3:0).flatMap({ NSEvent(cgEvent:$0) })
                 else { self.finish(false) }
@@ -1096,6 +1100,15 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
             window.stepTab(by: 1)
             guard window.activeTerminal === original else { finish(false) }
             results.append("sidebar_three_levels_desk_restore_and_tab_focus=true")
+            let desks = window.state.workspaces[0].desks
+            guard let sidebarController = list.delegate as? WorkspaceSidebar,
+                  sidebarController.reorder(desks[0].id, row: 4, after: true)?.insertion == 5,
+                  sidebarController.reorder(desks[1].id, row: 1, after: false)?.insertion == 1,
+                  sidebarController.reorder(desks[0].id, row: 4, after: false) == nil,
+                  sidebarController.reorder(desks[1].id, row: 3, after: true) == nil,
+                  sidebarController.reorder(desks[0].id, row: 2, after: true) == nil,
+                  sidebarController.reorder(desks[1].id, row: 0, after: false) == nil else { finish(false) }
+            results.append("desk_drag=before-group,after-group,reject-self")
             func buttons(_ view: NSView) -> [NSButton] {
                 ([view as? NSButton].compactMap { $0 }) + view.subviews.flatMap { buttons($0) }
             }
@@ -1115,14 +1128,18 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
             }
             func checkHover(_ count: Int) {
                 window.window.layoutIfNeeded()
-                let blank = rootView.convert(NSPoint(x: 94, y: rootView.bounds.height - 18), to: rootView.superview)
-                let content = rootView.convert(NSPoint(x: rootView.bounds.midX, y: rootView.bounds.height - 18), to: rootView.superview)
                 let sidebarVisible = window.state.sidebarVisible
-                guard (rootView.hitTest(blank) is SidebarDragArea) == sidebarVisible,
-                      !(rootView.hitTest(content) is SidebarDragArea) else {
-                    self.finish(false)
-                }
                 let rows = headers(rootView).filter { !$0.isHiddenOrHasHiddenAncestor }
+                for row in rows {
+                    let blank = row.convert(NSPoint(x: row.bounds.midX, y: row.bounds.maxY - 4), to: rootView.superview)
+                    guard rootView.hitTest(blank) is WindowDragArea else { self.finish(false) }
+                }
+                for tab in mainTabs(rootView) {
+                    let visible = tab.bounds.intersection(tab.visibleRect)
+                    guard !visible.isEmpty else { continue }
+                    let center = tab.convert(NSPoint(x: visible.midX, y: visible.midY), to: rootView.superview)
+                    guard rootView.hitTest(center) === tab else { self.finish(false) }
+                }
                 if !sidebarVisible {
                     let start = rows.map { $0.convert($0.bounds, to: nil).minX }.min()
                     guard start == window.window.tabHeaderLeadingInset,
@@ -1627,21 +1644,34 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
             results.append("first_click_selects=true")
             clickTitle(0)
             settle()
+            guard list.numberOfRows == expanded, let arrow = sidebarCell(0)?.disclosure else { finish(false) }
+            arrow.performClick(nil)
             guard list.workspaceRows == 0..<1 else { finish(false) }
             navigation.modifiers?(.command)
             checkHints([3: "⌘1", 4: "⌘2", 5: "⌘3", 7: "⌘4"])
             navigation.modifiers?([])
-            results.append("selected_click_folds=true")
+            results.append("selected_click_preserves_expansion=true")
             clickTitle(0)
             clickTitle(0, count: 2)
-            guard let sheet = window.window.attachedSheet else { finish(false) }
-            window.window.endSheet(sheet, returnCode: .cancel)
             settle()
-            guard list.workspaceRows == 0..<1 else { finish(false) }
-            results.append("double_click_renames_without_toggle=true")
+            guard window.window.attachedSheet == nil, list.numberOfRows == expanded,
+                  let sidebar = list.target as? WorkspaceSidebar else { finish(false) }
+            let desk = sidebar.rows[1]
+            guard case .desk(let wasExpanded) = desk.kind, window.focusPane(extra) else { finish(false) }
+            clickTitle(1)
+            clickTitle(1, count: 2)
+            settle()
+            guard sidebar.rows[1].active, sidebar.rows[1].kind == .desk(expanded: !wasExpanded),
+                  window.window.attachedSheet == nil, window.focusPane(extra) else { finish(false) }
             clickTitle(0)
+            clickTitle(0, count: 2)
+            settle()
+            guard list.workspaceRows == 0..<1, window.window.attachedSheet == nil else { finish(false) }
+            sidebarCell(0)?.disclosure?.performClick(nil)
+            sidebarCell(1)?.disclosure?.performClick(nil)
             settle()
             guard list.numberOfRows == expanded else { finish(false) }
+            results.append("double_click_selects_and_toggles_workspace_and_desk=true")
             let previous = Set(window.state.workspaces.map(\.id))
             guard let emptied = window.newWorkspace(directory: root, name: "Remove last tab"),
                   let removed = window.activeTerminal else { finish(false) }
@@ -3027,6 +3057,145 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
     private var splitRequests = 0
     @objc private func recordSplit() { splitRequests += 1 }
 
+    private func checkToolTabs(_ owner: WorkspaceWindow, _ terminal: TerminalView) async {
+        let first = owner.focusedPaneID
+        let session = terminal.sessionID
+        let source = owner.state.selectedWorkspace
+        guard let other = owner.newWorkspace(directory: root, background: true, root: root),
+              let list = owner.window.contentView?.subviews.compactMap({ ($0 as? NSScrollView)?.documentView as? SidebarTable }).first,
+              let sidebar = list.delegate as? WorkspaceSidebar,
+              sidebar.reorder(source, row: 2, after: false) == nil,
+              let drop = sidebar.reorder(source, row: 3, after: true), drop.insertion == 4, sidebar.apply(drop) else { finish(false) }
+        guard owner.state.selectedWorkspace == source, owner.state.workspaces.first?.id == other.id,
+              let target = sidebar.tabTarget(for: first, row: 0),
+              target == sidebar.tabTarget(for: first, row: 1),
+              owner.move(first, beside: target, axis: .sideBySide, merge: true, dragging: true),
+              owner.state.workspaces.count == 1, owner.state.selectedWorkspace == other.id,
+              owner.activeTerminal === terminal, terminal.sessionID == session, terminal.workspaceRoot == root,
+              owner.state.workspaces[0].desks[0].layout.contents.map(\.id) == [target, first] else { finish(false) }
+        results.append("workspace_drag=order,workspace,desk,session,root,empty-source")
+        owner.window.layoutIfNeeded()
+        let last = list.rect(ofRow: list.numberOfRows - 1)
+        let blank = NSPoint(x: last.midX, y: last.maxY + 24)
+        guard sidebar.tabDrop(first, at: blank) == .newDesk,
+              sidebar.tabDrop(first, at: NSPoint(x: last.midX, y: last.midY)) == nil,
+              owner.detachTabToNewDesk(first),
+              owner.state.workspaces[0].desks.count == 2, owner.state.workspaces[0].desks[0].focus == target,
+              owner.activeTerminal === terminal, terminal.sessionID == session,
+              !owner.canDetachTab(first), !owner.detachTabToNewDesk(first) else { finish(false) }
+        let desks = owner.state.workspaces[0].desks
+        guard sidebar.reorder(desks[0].id, row: 2, after: false) == nil,
+              sidebar.reorder(desks[0].id, row: 2, after: true)?.insertion == 3,
+              sidebar.reorder(desks[1].id, row: 1, after: true) == nil,
+              let up = sidebar.reorder(desks[1].id, row: 1, after: false), up.insertion == 1 else { finish(false) }
+        guard sidebar.apply(up) else { finish(false) }
+        guard owner.state.workspaces[0].desks.first?.id == desks[1].id,
+              owner.activeTerminal === terminal, terminal.sessionID == session,
+              owner.move(first, beside: target, axis: .sideBySide, merge: true, dragging: true),
+              owner.state.workspaces[0].desks.count == 1 else { finish(false) }
+        results.append("blank_drop=detach,focus,session,single-tab-guard,merge")
+        let center = ActivityCenter()
+        center.testMode = true
+        center.windows = { [weak owner] in [owner].compactMap { $0 } }
+        owner.activityCenter = center
+        let panel = ActivityPanel(center: center, owner: owner.window)
+        panel.activity.openInTab = { [weak owner, weak panel] in owner?.openTool(.activity, activity: panel?.activity) == true }
+        func button(in view: NSView) -> NSButton? {
+            if let button = view as? NSButton, button.toolTip == localized("Open in Tab") { return button }
+            for child in view.subviews { if let result = button(in: child) { return result } }
+            return nil
+        }
+        panel.present()
+        panel.activity.search.stringValue = "worker"
+        guard let promote = button(in: panel.activity) else { finish(false) }
+        promote.performClick(nil)
+        let activity = owner.focusedPaneID
+        guard !panel.isVisible, let view = owner.contentView(for: activity) as? ActivityView,
+              view.search.stringValue == "worker", center.views.allObjects == [view],
+              owner.terminal(for: activity) == nil else { finish(false) }
+        filesPanel.openInTab = { [weak owner] directory, picker, reveal in
+            owner?.openTool(.files, directory: directory, picker: picker, reveal: reveal) == true
+        }
+        let picker = FileSearchModel(recent: [], root: root, exactRoot: true)
+        filesPanel.showTree(root: root, in: owner.window, picker: picker) { _,_,_ in }
+        picker.searchField.stringValue = "nomoo-tui"
+        guard let content = picker.searchField.window?.contentView, let open = button(in: content) else { finish(false) }
+        open.performClick(nil)
+        let files = owner.focusedPaneID
+        guard !filesPanel.isOpen, let browser = owner.contentView(for: files) as? FilesTabView,
+              (browser.controller.responder as? NSSearchField)?.stringValue == "nomoo-tui",
+              center.views.allObjects.isEmpty, owner.terminal(for: files) == nil,
+              owner.move(files, beside: activity, axis: .sideBySide),
+              owner.focusPane(activity), center.views.contains(view) else { finish(false) }
+        owner.window.layoutIfNeeded()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        list.showNewDeskDrop = true
+        if let content = owner.window.contentView,
+           let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+            content.cacheDisplay(in: content.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: report.appendingPathExtension("png"))
+        }
+        owner.tabDrag(false)
+        guard !list.showNewDeskDrop, owner.focusPane(files),
+              let initialFolder = browser.controller.directory, browser.controller.handleShortcut("filesParent"),
+              owner.currentDirectory.path == initialFolder.deletingLastPathComponent().path else { finish(false) }
+        let snapshot = owner.snapshot()
+        guard let data = try? JSONEncoder().encode(snapshot),
+              let copy = try? JSONDecoder().decode(WindowState.self, from: data),
+              copy.workspaces[0].terminalHistoryIDs.count == 2,
+              copy.workspaces[0].desks[0].layout.tab(files)?.directory == owner.currentDirectory,
+              copy.workspaces[0].desks[0].layout.contents.compactMap(\.tool) == [.activity, .files],
+              owner.focusPane(first), owner.activeTerminal === terminal else { finish(false) }
+        results.append("tools=promote,query,split,visibility,persistence,no-shell")
+        owner.closePane(files, confirm: false)
+        owner.closePane(activity, confirm: false)
+        guard !owner.hasTab(files), !owner.hasTab(activity), center.views.allObjects.isEmpty,
+              owner.activeTerminal === terminal, terminal.sessionID == session else { finish(false) }
+        // Keep a split Desk intact when the source Workspace disappears.
+        guard let right = owner.split(.sideBySide), owner.focusPane(first),
+              let next = owner.newWorkspace(directory: root, background: true),
+              let heading = sidebar.rows.firstIndex(where: { $0.id == next.id }) else { finish(false) }
+        let desk = owner.state.workspaces[0].desks[0]
+        owner.window.layoutIfNeeded()
+        guard let cell = list.view(atColumn: 0, row: heading, makeIfNecessary: true) as? SidebarCell,
+              let arrow = cell.disclosure else { finish(false) }
+        func press(_ point: NSPoint, count: Int) -> NSEvent {
+            NSEvent.mouseEvent(with: .leftMouseDown, location: list.convert(point, to: nil),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: owner.window.windowNumber, context: nil, eventNumber: 0,
+                clickCount: count, pressure: 1)!
+        }
+        let point = arrow.convert(NSPoint(x: arrow.bounds.midX, y: arrow.bounds.midY), to: list)
+        guard list.validateProposedFirstResponder(arrow, for: press(point, count: 1)) else { finish(false) }
+        arrow.performClick(nil)
+        guard owner.state.selectedWorkspace == other.id, owner.activeTerminal === terminal,
+              !sidebar.rows[heading].expanded else { finish(false) }
+        guard let transfer = sidebar.reorder(desk.id, row: heading, after: false), transfer.onHeading,
+              sidebar.apply(transfer), owner.state.workspaces.count == 1 else { finish(false) }
+        guard owner.state.selectedWorkspace == next.id, owner.state.workspaces[0].selectedDesk == desk.id,
+              owner.state.workspaces[0].desks.last?.layout.panes.map(\.id) == desk.layout.panes.map(\.id),
+              owner.terminal(for: right) != nil, owner.activeTerminal === terminal,
+              terminal.sessionID == session, terminal.workspaceRoot == nil else { finish(false) }
+        guard let lastWorkspace = owner.newWorkspace(directory: root, background: true, root: root),
+              let destination = sidebar.rows.firstIndex(where: { $0.id == lastWorkspace.desks[0].id }),
+              let insert = sidebar.reorder(desk.id, row: destination, after: false),
+              sidebar.apply(insert), owner.state.workspaces.last?.desks.first?.id == desk.id,
+              owner.state.workspaces.first?.selectedDesk == next.desks[0].id,
+              terminal.workspaceRoot == root, owner.focusPane(next.desks[0].focus) else { finish(false) }
+        owner.window.layoutIfNeeded()
+        let bottom = list.rect(ofRow: list.numberOfRows - 1)
+        let space = NSPoint(x: bottom.midX, y: bottom.maxY + 20)
+        guard list.isBelowRows(space) else { finish(false) }
+        owner.window.sendEvent(press(space, count: 1))
+        guard owner.state.selectedWorkspace == next.id else { finish(false) }
+        owner.window.sendEvent(press(space, count: 2))
+        guard owner.state.selectedWorkspace == lastWorkspace.id,
+              owner.state.workspaces.last?.desks.count == 3,
+              owner.state.workspaces.last?.desks.last?.focus == owner.focusedPaneID else { finish(false) }
+        results.append("desk_transfer=disclosure-no-selection,collapsed-heading,split,insert,root,blank-double-click")
+        finish(true)
+    }
+
     private func checkSplitGuards(_ window: WorkspaceWindow, _ terminal: TerminalView) {
         let tab = window.focusedPaneID
         guard window.window.firstResponder === terminal,
@@ -3037,6 +3206,66 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
               terminal.hasMarkedText(), window.activeTerminal === terminal else { finish(false) }
         terminal.unmarkText()
 
+        guard window.dropAnchor(for: tab, onto: tab, merge: false) == nil,
+              let active = window.newTab(), let moved = window.activeTerminal,
+              window.dropAnchor(for: active, onto: active, merge: true) == nil,
+              let anchor = window.dropAnchor(for: active, onto: active, merge: false), anchor == tab,
+              window.move(active, beside: anchor, axis: .sideBySide),
+              window.activeTerminal === moved, window.state.workspaces[0].desks[0].layout.panes.count == 2,
+              window.move(active, beside: tab, axis: .stacked, merge: true),
+              window.focusPane(tab), window.activeTerminal === terminal else { finish(false) }
+        results.append("focused_drag=split,merge,session-preserved")
+
+        window.window.layoutIfNeeded()
+        let container = terminal.superview
+        guard let strip = window.window.contentView?.subviews.compactMap({ $0 as? TabStrip }).first,
+              strip.subviews.count == 2, strip.insertion(for: tab, at: 0) == nil,
+              let gap = strip.insertion(for: tab, at: strip.subviews[1].frame.maxX), gap.index == 1,
+              window.move(tab, beside: gap.anchor, axis: .sideBySide, merge: true, dragging: true, insertion: gap.index),
+              window.state.workspaces[0].desks[0].layout.contents.map(\.id) == [active, tab],
+              window.activeTerminal === terminal,
+              let start = strip.insertion(for: tab, at: 0), start.index == 0,
+              window.move(tab, beside: start.anchor, axis: .sideBySide, merge: true, dragging: true, insertion: start.index),
+              window.state.workspaces[0].desks[0].layout.contents.map(\.id) == [tab, active],
+              window.activeTerminal === terminal, terminal.superview === container else { finish(false) }
+        results.append("tab_order=right,left,no-op,session-preserved")
+
+        let longTitle = String(repeating: "Long title ", count: 10) + "End"
+        guard window.updateItem(tab, title: "A", status: nil),
+              window.updateItem(active, title: longTitle, status: nil) else { finish(false) }
+        window.window.layoutIfNeeded()
+        guard strip.subviews[0].frame.width == TabStrip.minimumWidth,
+              strip.subviews[1].frame.width == 240, strip.tabList.isHidden else { finish(false) }
+        let area = strip.frame
+        strip.place(in: NSRect(x: area.minX, y: area.minY, width: 300, height: 24))
+        strip.layoutSubtreeIfNeeded()
+        guard strip.tabList.isHidden, strip.subviews[0].frame.width == TabStrip.minimumWidth,
+              strip.subviews[1].frame.width < 240, strip.bounds.contains(strip.subviews[1].frame) else { finish(false) }
+        strip.place(in: NSRect(x: area.minX, y: area.minY, width: 215, height: 24))
+        strip.layoutSubtreeIfNeeded()
+        strip.scrollDuringDrag(at: strip.bounds.maxX - 1)
+        guard strip.bounds.minX > 0 else { finish(false) }
+        strip.draggingExited(nil)
+        let menu = strip.tabMenu()
+        guard strip.bounds.minX == 0, !strip.tabList.isHidden, strip.frame.maxX <= strip.tabList.frame.minX,
+              menu.items.map(\.title) == ["A", longTitle], menu.items[0].state == .on else { finish(false) }
+        menu.performActionForItem(at: 1)
+        strip.layoutSubtreeIfNeeded()
+        guard window.activeTerminal === moved, strip.bounds.contains(strip.subviews[1].frame),
+              window.focusPane(tab) else { finish(false) }
+        strip.place(in: area)
+        strip.layoutSubtreeIfNeeded()
+        results.append("tab_width=short,long,overflow,menu-selection")
+        guard strip.tabList.isHidden, strip.bounds.minX == 0, let pane = container as? SplitTarget,
+              window.paneDropAnchor(for: active, onto: tab, split: nil) == nil,
+              window.paneDropAnchor(for: tab, onto: tab, split: .stacked) == active,
+              pane.placement(at: NSPoint(x: pane.bounds.midX, y: pane.bounds.midY)).rect == pane.bounds,
+              pane.placement(at: NSPoint(x: 1, y: pane.bounds.midY)).before,
+              !pane.placement(at: NSPoint(x: pane.bounds.maxX - 1, y: pane.bounds.midY)).before,
+              pane.placement(at: NSPoint(x: pane.bounds.midX, y: pane.bounds.maxY - 1)).before,
+              !pane.placement(at: NSPoint(x: pane.bounds.midX, y: 1)).before else { finish(false) }
+        results.append("tab_drop=scroll-cancel,center,four-edges")
+
         // The second split would take a tenth of an already narrow pane.
         guard case .success(let narrow) = window.splitTerminal(.sideBySide, target: tab, ratio: 0.2, background: true),
               case .failure(.insufficientSpace) = window.splitTerminal(.sideBySide, target: narrow, ratio: 0.1),
@@ -3044,7 +3273,7 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
         window.renameTab(tab)
         guard window.window.attachedSheet != nil,
               case .failure(.dialog) = window.splitTerminal(.stacked, target: tab),
-              window.state.workspaces[0].desks[0].layout.contents.map(\.id) == [tab, narrow],
+              window.state.workspaces[0].desks[0].layout.contents.map(\.id) == [tab, active, narrow],
               window.focusedPaneID == tab, window.activeTerminal === terminal else { finish(false) }
         results.append("split_rejection=missingTarget,composition,insufficientSpace,dialog")
     }
@@ -3766,8 +3995,8 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
         if arguments.count == 2, arguments[1] == "--visibility-pty" { runVisibilityPTY() }
         let grid = arguments.count == 3 && arguments[2] == "--grid"
         let visibility = arguments.count == 3 && arguments[2] == "--visibility"
-        guard arguments.count == 2 || grid || visibility || (arguments.count == 3 && ["--file-io", "--settings", "--mac-integration", "--config-reload", "--lifetime", "--split-guards", "--buttons", "--activity", "--context", "--clear", "--shutdown", "--close-recovery", "--terminal-search", "--closing-edits", "--editor-close", "--sidebar", "--resize", "--resize-split", "--links", "--appearance", "--navigation", "--monaco"].contains(arguments[2])) || (arguments.count == 5 && arguments[2] == "--agents") else {
-            FileHandle.standardError.write(Data("Usage: Nomoo REPORT [--file-io | --settings | --mac-integration | --config-reload | --lifetime | --split-guards | --buttons | --activity | --context | --clear | --shutdown | --close-recovery | --terminal-search | --closing-edits | --editor-close | --links | --appearance | --navigation | --monaco | --sidebar | --resize | --resize-split | --grid | --visibility | --agents CODEX_PATH OPENCODE_PATH]\n".utf8))
+        guard arguments.count == 2 || grid || visibility || (arguments.count == 3 && ["--file-io", "--settings", "--mac-integration", "--config-reload", "--lifetime", "--split-guards", "--tool-tabs", "--buttons", "--activity", "--context", "--clear", "--shutdown", "--close-recovery", "--terminal-search", "--closing-edits", "--editor-close", "--sidebar", "--resize", "--resize-split", "--links", "--appearance", "--navigation", "--monaco"].contains(arguments[2])) || (arguments.count == 5 && arguments[2] == "--agents") else {
+            FileHandle.standardError.write(Data("Usage: Nomoo REPORT [--file-io | --settings | --mac-integration | --config-reload | --lifetime | --split-guards | --tool-tabs | --buttons | --activity | --context | --clear | --shutdown | --close-recovery | --terminal-search | --closing-edits | --editor-close | --links | --appearance | --navigation | --monaco | --sidebar | --resize | --resize-split | --grid | --visibility | --agents CODEX_PATH OPENCODE_PATH]\n".utf8))
             exit(64)
         }
         let report = URL(fileURLWithPath: arguments[1])
@@ -3787,6 +4016,9 @@ private final class WorkspaceSmoke: NSObject, NSApplicationDelegate {
             root = fixture.standardizedFileURL
             try "NOMOO_TUI_终端\n".write(to: child.appendingPathComponent("nomoo-tui.txt"), atomically: true, encoding: .utf8)
         }
+        // Smoke tests own disposable windows. Never offer to reopen one
+        // from an earlier test that was interrupted.
+        UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
         let app = NSApplication.shared
         let delegate = WorkspaceSmoke(root: root, report: report, agentFixture: agentFixture, grid: grid, visibility: visibility)
         app.setActivationPolicy(.regular)
@@ -3832,7 +4064,7 @@ private extension WorkspaceSmoke {
         let original = shell.foregroundPID
         results.append("foreground_changed_before_ready=\(startupPID != original)")
         shell.send("printf '%s\\n' > \(Self.quoteVisibilityShell(output.path)) ")
-        shell.insertDroppedPaths(arguments)
+        shell.sendLocalText(arguments)
         await waitUntil { shell.snapshot()?.contains("你好.swift") == true }
         guard !manager.fileExists(atPath: output.path) else { finish(false) }
         // A third argument on the same command proves no trailing Return raced this check.

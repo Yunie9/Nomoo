@@ -6,22 +6,31 @@ struct ReadingPosition: Codable, Sendable {
     var scrollY: Double
 }
 
+enum ToolKind: String, Codable, Sendable {
+    case files, activity
+
+    var label: String { localized(self == .files ? "Files" : "Activity") }
+}
+
 struct ContentTab: Codable, Sendable {
     var historyID: UUID?
     var position: ReadingPosition?
     var id = UUID()
     var directory: URL
     var file: URL?
+    var tool: ToolKind?
+    var isTerminal: Bool { file == nil && tool == nil }
     var line: Int?
     var title: String?
     var status: String?
     var metadata: [String: String]?
     var isMarkdown: Bool { ["md", "markdown", "mdown"].contains(file?.pathExtension.lowercased() ?? "") }
     var kind: String {
+        if let tool { return tool.rawValue }
         guard file != nil else { return "terminal" }
         return line == nil && isMarkdown ? "markdown" : "file"
     }
-    var label: String { title ?? file?.lastPathComponent ?? localized("Terminal") }
+    var label: String { title ?? tool?.label ?? file?.lastPathComponent ?? localized("Terminal") }
 }
 
 struct PaneState: Codable, Sendable {
@@ -250,7 +259,7 @@ struct DeskSidebar {
 struct WorkspaceState: Codable, Sendable {
     var terminalHistoryIDs: Set<UUID> {
         Set(desks.flatMap { $0.layout.contents }.compactMap { tab in
-            tab.file == nil ? (tab.historyID ?? tab.id) : nil
+            tab.isTerminal ? (tab.historyID ?? tab.id) : nil
         })
     }
 
@@ -360,7 +369,7 @@ private extension SplitLayout {
             var next = pane
             for i in next.tabs.indices {
                 let old = next.tabs[i].id
-                if next.tabs[i].file == nil && next.tabs[i].historyID == nil { next.tabs[i].historyID = old }
+                if next.tabs[i].isTerminal && next.tabs[i].historyID == nil { next.tabs[i].historyID = old }
                 next.tabs[i].id = UUID()
                 if next.selected == old { next.selected = next.tabs[i].id }
                 renewed(old, next.tabs[i].id)

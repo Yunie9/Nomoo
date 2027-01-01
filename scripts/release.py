@@ -63,8 +63,11 @@ def draft_notes(tag):
             require(path.is_file() and not path.is_symlink(), f"Invalid file: {path}")
             text = path.read_text()
             start = text.find("\n" + anchor)
-            require(start >= 0 and f"/{tag}/" not in text and f"| {tag} |" not in text
-                    and f"## {tag[1:]}" not in text.splitlines(),
+            # The index includes a sample GitHub URL for the next version.
+            # Only table entries and changelog sections reserve a version.
+            duplicate = (any(line.startswith(f"| {tag} |") for line in text.splitlines()) if path == index
+                         else f"## {tag[1:]}" in text.splitlines() or f"/{tag}/" in text)
+            require(start >= 0 and not duplicate,
                     f"Check the release entries in {path}")
             files[path] = text[:start+1] + content + "\n" + text[start+1:]
     folder.mkdir()

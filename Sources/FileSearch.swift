@@ -7,7 +7,7 @@ final class FileSearchModel {
     private let root: URL?
     private let exactRoot: Bool
     private let reference: String?
-    private let recent: [URL]
+    private var recent: [URL]
     private var context: (String?,[String],[String])?
     private var project: URL?
     private var workspace: URL?
@@ -42,6 +42,15 @@ final class FileSearchModel {
         }
     }
 
+    func forTab() -> FileSearchModel {
+        let copy = FileSearchModel(recent: recent, root: activeRoot, exactRoot: true)
+        copy.context = context
+        copy.seed = searchField.stringValue
+        copy.suffix = suffix
+        copy.allProjects = allProjects
+        return copy
+    }
+
     func configureScope(fixed: String?, terminals: [String], files: [String]) {
         context = (fixed,terminals,files)
     }
@@ -55,7 +64,7 @@ final class FileSearchModel {
         activeRoot = root
         refreshLanguage()
         guard let root else {
-            files = recent.map(Candidate.init)
+            files = recent.map { Candidate($0, prefix: "") }
             refreshResults()
             return
         }
@@ -80,7 +89,7 @@ final class FileSearchModel {
             // Navigation may have started a scan while the scope was resolving.
             // Keep that selection and only fill in the remaining scope choices.
             guard resolving else { updateScope(); return }
-            navigate(exactRoot ? root : prefix ?? project, remember:false)
+            navigate(exactRoot ? root : prefix ?? project, remember:false, all:allProjects)
         }
     }
 
@@ -124,6 +133,33 @@ final class FileSearchModel {
 
     func parentDirectory() {
         if let activeRoot { navigate(activeRoot.deletingLastPathComponent()) }
+    }
+
+    // Return whether the current listing was affected. Unrelated trees keep
+    // their expansion, selection and cached search results.
+    @discardableResult
+    func filesChanged(_ change: FileListChange) -> Bool {
+        let previous = recent
+        recent = recent.compactMap(change.updated)
+        guard let activeRoot else {
+            guard previous != recent else { return false }
+            files = recent.map { Candidate($0, prefix: "") }
+            refreshResults()
+            return true
+        }
+        let roots = allProjects ? projects : [activeRoot]
+        let affected = roots.contains { root in
+            let prefix = root.path == "/" ? "/" : root.path + "/"
+            return change.updated(root) != root || change.removed.contains { $0.hasPrefix(prefix) }
+        }
+        projects = projects.compactMap(change.updated)
+        project = project.flatMap(change.updated)
+        workspace = workspace.flatMap(change.updated)
+        guard affected else { updateScope(); return false }
+        var base = activeRoot
+        while change.updated(base) == nil && base.path != "/" { base.deleteLastPathComponent() }
+        navigate(change.updated(base) ?? base, remember: false, all: allProjects && !projects.isEmpty)
+        return true
     }
 
     func refresh() {
@@ -187,10 +223,12 @@ final class FileSearchModel {
         let file: URL
         let name: String
         let path: String
-        nonisolated init(_ file:URL) {
+        let relativePath: Substring
+        nonisolated init(_ file:URL, prefix: String) {
             self.file = file
             name = file.lastPathComponent.lowercased()
             path = file.path.lowercased()
+            relativePath = path.hasPrefix(prefix) ? path.dropFirst(prefix.count) : path[...]
         }
     }
 
@@ -210,20 +248,30 @@ final class FileSearchModel {
         guard let files else {
             render?(activeRoot,[],localized("Searching…"))
             guard scan == nil, let activeRoot else { return }
-            let roots = allProjects ? projects : [activeRoot]
+            let multiple = allProjects
+            let roots = multiple ? projects : [activeRoot]
             let recent = recent
             scan = Task { [weak self] in
                 let job = Task.detached(priority:.userInitiated) {
-                    var found = [URL](), partial = false, paths = Set<String>()
+                    var found = [Candidate](), partial = false, positions = [String: Int]()
                     for base in roots {
                         if Task.isCancelled { break }
                         let result = Self.list(base,limit:20000-found.count)
                         partial = partial || result.1
-                        for file in result.0 where paths.insert(file.path).inserted { found.append(file) }
+                        // Match the path shown in the list, including the project name in a combined search.
+                        let parent = multiple ? base.deletingLastPathComponent() : base
+                        let prefix = parent.path == "/" ? "/" : parent.path.lowercased() + "/"
+                        for file in result.0 where positions[file.path] == nil {
+                            positions[file.path] = found.count
+                            found.append(Candidate(file, prefix: prefix))
+                        }
                         if found.count >= 20000 { partial = true; break }
                     }
-                    let first = recent.filter { paths.remove($0.path) != nil }
-                    return ((first + found.filter { paths.contains($0.path) }).map(Candidate.init),partial)
+                    let first = recent.compactMap { file in
+                        positions.removeValue(forKey: file.path).map { found[$0] }
+                    }
+                    guard !first.isEmpty else { return (found, partial) }
+                    return (first + found.filter { positions[$0.file.path] != nil }, partial)
                 }
                 let (items,incomplete) = await withTaskCancellationHandler(operation:{ await job.value },onCancel:{ job.cancel() })
                 guard let self, !Task.isCancelled else { return }
@@ -234,7 +282,8 @@ final class FileSearchModel {
             }
             return
         }
-        let term = (location?.name ?? query).lowercased()
+        let input = (location?.name ?? query).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let term = input.hasPrefix("./") ? String(input.dropFirst(2)) : input
         let tail = query == seed ? suffix : ""
         if files.count < 256 {
             render?(activeRoot,Self.filter(files,term,tail),localized("No matching files"))
@@ -256,10 +305,12 @@ final class FileSearchModel {
 
     nonisolated static func list(_ root: URL, limit: Int = 20000) -> ([URL],Bool) {
         let keys: Set<URLResourceKey> = [.isDirectoryKey,.isRegularFileKey,.isSymbolicLinkKey]
-        let skip = Set(["node_modules","DerivedData","Pods","target","build","dist","vendor","__pycache__"])
+        let metadata = Set([".git", ".hg", ".svn"])
+        let skip = Set(["node_modules", "DerivedData", "Pods", "target", "build", "dist", "vendor",
+                        "__pycache__", ".build", ".cache", ".venv", ".next", ".gradle"])
         var omitted = false
         let shallow = ["/",NSHomeDirectory(),"/Users","/private/tmp","/tmp"].contains(root.standardizedFileURL.path)
-        var flags: FileManager.DirectoryEnumerationOptions = [.skipsHiddenFiles,.skipsPackageDescendants]
+        var flags: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants]
         if shallow { flags.insert(.skipsSubdirectoryDescendants) }
         guard let entries = FileManager.default.enumerator(at:root,includingPropertiesForKeys:Array(keys),options:flags,errorHandler:{ _,_ in omitted = true; return true })
         else { return ([],true) }
@@ -268,6 +319,8 @@ final class FileSearchModel {
             if Task.isCancelled || found.count >= limit { return (found,true) }
             guard let values = try? url.resourceValues(forKeys:keys), values.isSymbolicLink != true else { continue }
             if values.isDirectory == true {
+                // Include dotfiles and configuration folders without indexing repository internals.
+                if metadata.contains(url.lastPathComponent) { entries.skipDescendants(); continue }
                 if skip.contains(url.lastPathComponent) { omitted = true; entries.skipDescendants() }
             } else if values.isRegularFile == true { found.append(url.standardizedFileURL) }
         }
@@ -275,7 +328,7 @@ final class FileSearchModel {
     }
 
     nonisolated private static func filter(_ files:[Candidate], _ term:String, _ suffix:String) -> [URL] {
-        let words = term.split(separator:" ")
+        let words = term.split(whereSeparator: \.isWhitespace)
         var tails = [URL](), fullNames = [URL]()
         var exact = [URL](), names = [URL](), paths = [URL]()
         for item in files {
@@ -286,7 +339,10 @@ final class FileSearchModel {
                 else { fullNames.append(file) }
             } else if words.isEmpty || (words.count == 1 && name.hasPrefix(words[0])) { exact.append(file) }
             else if words.allSatisfy({ name.contains($0) }) { names.append(file) }
-            else if words.allSatisfy({ item.path.contains($0) }) { paths.append(file) }
+            else {
+                let path = term.hasPrefix("/") ? item.path[...] : item.relativePath
+                if words.allSatisfy({ path.contains($0) }) { paths.append(file) }
+            }
         }
         return tails + fullNames + exact + names + paths
     }

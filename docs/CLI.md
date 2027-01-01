@@ -29,6 +29,19 @@ The first command shows the calling Tab and its parents. The second lists open w
 
 **Local access.** By default, local programs running under your macOS account can use the CLI to read terminal output, send input, and run commands. To disable this, turn off **Allow CLI access to terminals** in **Settings → General → Privacy**. This setting affects only the `terminal` command family. IDs identify targets and grant no permissions. Keep terminal output, paths, and metadata out of public logs. See [Local privacy](USAGE.md#local-privacy).
 
+## Open a path
+
+Pass one existing local path to open it in the foreground. Relative paths start in the shell’s current directory. A folder selects a Workspace bound to it in the calling window, or creates one if needed. A file opens in the calling Desk and reuses an existing tab. Outside Nomoo, the command uses the current Nomoo window. Start the app first.
+
+```sh
+nomoo .
+nomoo ~/Projects/nomoo
+nomoo README.md
+nomoo Sources/main.swift:100
+```
+
+Line numbers start at 1. A literal filename such as `notes.txt:12` wins over the line suffix. Commands take precedence over bare filenames. Use `./tree` or `./-notes` for names that resemble commands or options. The shorthand is silent on success. For scripts, use the explicit commands below.
+
 ## Help and command discovery
 
 | Command | Purpose |

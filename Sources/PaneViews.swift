@@ -66,6 +66,7 @@ final class TabHeader: SidebarCell, NSDraggingSource {
     private let icon = NSImageView()
     let caption = NSTextField(labelWithString: "")
     private var rendered: Content?
+    private(set) var preferredWidth: CGFloat = TabStrip.minimumWidth
 
     private struct Content: Equatable {
         let id: UUID
@@ -82,14 +83,23 @@ final class TabHeader: SidebarCell, NSDraggingSource {
         if changed {
             owner = window
             tabID = next.id
-            if caption.stringValue != next.title { caption.stringValue = next.title }
+            if caption.stringValue != next.title {
+                caption.stringValue = next.title
+                // Measure once at the selected weight so focus never shifts neighboring tabs.
+                let width = (next.title as NSString).size(withAttributes: [.font: NSFont.boldSystemFont(ofSize: 12)]).width
+                let preferred = min(240, max(TabStrip.minimumWidth, ceil(width) + 44))
+                if preferredWidth != preferred {
+                    preferredWidth = preferred
+                    superview?.needsLayout = true
+                }
+            }
             if rendered?.kind != next.kind {
                 icon.image = NSImage(systemSymbolName: SidebarCell.symbol(for: next.kind), accessibilityDescription: next.kind)
             }
             toolTip = next.originalTitle ?? next.title
             caption.toolTip = toolTip
             caption.setAccessibilityHelp(toolTip)
-            setAccessibilityLabel(tab.file == nil ? next.title : (next.originalTitle ?? next.title))
+            setAccessibilityLabel(tab.isTerminal ? next.title : (next.originalTitle ?? next.title))
             setAccessibilityHelp(toolTip)
             rendered = next
         }
@@ -186,25 +196,23 @@ final class TabHeader: SidebarCell, NSDraggingSource {
 
     override func mouseDown(with event: NSEvent) {
         guard let owner, let tabID else { return }
-        if event.clickCount == 2 {
-            owner.renameTab(tabID)
-            return
-        }
         let start = event.locationInWindow
         while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
             if next.type == .leftMouseUp {
-                _ = owner.focusPane(tabID)
+                guard bounds.contains(convert(next.locationInWindow, from: nil)) else { return }
+                if event.clickCount == 2 { owner.renameTab(tabID) }
+                else { _ = owner.focusPane(tabID) }
                 return
             }
             let point = next.locationInWindow
             guard hypot(point.x - start.x, point.y - start.y) >= 4 else { continue }
+            guard owner.acceptsTabDrag, let bitmap = bitmapImageRepForCachingDisplay(in: bounds) else { return }
             let data = NSPasteboardItem()
             data.setString(tabID.uuidString, forType: owner.dragType)
             let item = NSDraggingItem(pasteboardWriter: data)
             let image = NSImage(size: bounds.size)
-            image.lockFocus()
-            caption.attributedStringValue.draw(in: bounds)
-            image.unlockFocus()
+            cacheDisplay(in: bounds, to: bitmap)
+            image.addRepresentation(bitmap)
             item.setDraggingFrame(bounds, contents: image)
             owner.tabDrag(true)
             beginDraggingSession(with: [item], event: next, source: self)
@@ -222,7 +230,10 @@ final class TabHeader: SidebarCell, NSDraggingSource {
 }
 
 final class TabStrip: NSView {
-    static let minimumStride: CGFloat = 159
+    static let minimumWidth: CGFloat = 108
+    private static let gap: CGFloat = 3
+    let tabList = NSButton(image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)!,
+                           target: nil, action: nil)
     private var selection: UUID?
     private var selectedIndex = 0
     private var revealPending = false
@@ -233,7 +244,12 @@ final class TabStrip: NSView {
         super.init(frame: frame)
         setAccessibilityElement(true)
         setAccessibilityRole(.tabGroup)
-        setAccessibilityLabel(localized("Tabs"))
+        tabList.isBordered = false
+        tabList.controlSize = .small
+        tabList.isHidden = true
+        tabList.target = self
+        tabList.action = #selector(showTabList)
+        refreshLanguage()
     }
 
     required init?(coder: NSCoder) { nil }
@@ -248,6 +264,88 @@ final class TabStrip: NSView {
         guard offset != bounds.minX else { return }
         setBoundsOrigin(NSPoint(x:offset, y:0))
         needsDisplay = true
+    }
+
+    private weak var owner: WorkspaceWindow?
+    private let marker = CALayer()
+    private var lastScroll: TimeInterval = 0
+    private var originalOffset: CGFloat?
+
+    // Resolve the gap in the displayed order, then discount the source if
+    // it is already in this strip. The two gaps around it are both no-ops.
+    func insertion(for source: UUID, at x: CGFloat) -> (anchor: UUID, index: Int, edge: CGFloat)? {
+        let headers = subviews.compactMap { $0 as? TabHeader }
+        let gap = headers.firstIndex { x < $0.frame.midX } ?? headers.count
+        var index = gap
+        if let old = headers.firstIndex(where: { $0.tabID == source }) {
+            if old < gap { index -= 1 }
+            if index == old { return nil }
+        }
+        guard let anchor = headers.first(where: { $0.tabID != source })?.tabID else { return nil }
+        let edge = gap == 0 ? 0 : headers[gap - 1].frame.maxX + 1
+        return (anchor, index, edge)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard let owner, owner.acceptsTabDrag, let source = owner.dragSource(sender) else {
+            marker.removeFromSuperlayer()
+            return []
+        }
+        scrollDuringDrag(at: convert(sender.draggingLocation, from: nil).x)
+        guard let drop = insertion(for: source, at: convert(sender.draggingLocation, from: nil).x) else {
+            marker.removeFromSuperlayer()
+            return []
+        }
+        showInsertion(at: drop.edge)
+        return .move
+    }
+
+    func scrollDuringDrag(at x: CGFloat) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if extent > bounds.width, now - lastScroll >= 0.04 {
+            let margin = min(24, bounds.width / 4)
+            if x < bounds.minX + margin || x > bounds.maxX - margin {
+                if originalOffset == nil { originalOffset = bounds.minX }
+                scroll(to: bounds.minX + (x < bounds.midX ? -14 : 14))
+                lastScroll = now
+            }
+        }
+    }
+
+    private func showInsertion(at edge: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if marker.superlayer == nil {
+            wantsLayer = true
+            marker.backgroundColor = NSColor.controlAccentColor.cgColor
+            marker.zPosition = 1
+            layer?.addSublayer(marker)
+        }
+        marker.frame = NSRect(x: max(bounds.minX, min(bounds.maxX - 3, edge - 1)),
+                              y: 1, width: 3, height: bounds.height - 2)
+        CATransaction.commit()
+    }
+
+    private func clearInsertion() {
+        marker.removeFromSuperlayer()
+        if let originalOffset { scroll(to: originalOffset) }
+        originalOffset = nil
+        lastScroll = 0
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { clearInsertion() }
+    override func draggingEnded(_ sender: NSDraggingInfo) { clearInsertion() }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        defer { clearInsertion() }
+        guard let owner, let source = owner.dragSource(sender),
+              let drop = insertion(for: source, at: convert(sender.draggingLocation, from: nil).x),
+              owner.move(source, beside: drop.anchor, axis: .sideBySide, merge: true,
+                         dragging: true, insertion: drop.index) else { return false }
+        originalOffset = nil
+        return true
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -267,6 +365,8 @@ final class TabStrip: NSView {
 
     func refreshLanguage() {
         setAccessibilityLabel(localized("Tabs"))
+        tabList.toolTip = localized("Show All Tabs")
+        tabList.setAccessibilityLabel(tabList.toolTip)
         for header in subviews.compactMap({ $0 as? TabHeader }) {
             for (button, title) in zip(header.actions, [localized("Rename"), localized("Close")]) {
                 button.toolTip = title
@@ -276,8 +376,13 @@ final class TabStrip: NSView {
     }
 
     func refresh(_ tabs: [ContentTab], selected: UUID, owner: WorkspaceWindow) {
+        if self.owner !== owner {
+            self.owner = owner
+            registerForDraggedTypes([owner.dragType])
+        }
         clipsToBounds = true
         let index = tabs.firstIndex { $0.id == selected } ?? 0
+        if subviews.count != tabs.count { superview?.needsLayout = true }
         if selection != selected || selectedIndex != index || subviews.count != tabs.count {
             selection = selected
             selectedIndex = index
@@ -295,25 +400,67 @@ final class TabStrip: NSView {
         }
     }
 
+    // Keep the menu outside the scrolling viewport so it never covers a tab.
+    func place(in area: NSRect) {
+        let overflow = !isHidden && subviews.count > 1 &&
+            CGFloat(subviews.count) * (Self.minimumWidth + Self.gap) > area.width
+        let reserve: CGFloat = overflow ? min(24, area.width / 2) : 0
+        tabList.isHidden = !overflow
+        tabList.frame = NSRect(x: area.maxX - reserve, y: area.minY, width: reserve, height: area.height)
+        frame = NSRect(x: area.minX, y: area.minY, width: area.width - reserve, height: area.height)
+    }
+
+    func tabMenu() -> NSMenu {
+        let menu = NSMenu()
+        for case let header as TabHeader in subviews {
+            guard let id = header.tabID else { continue }
+            let title = header.toolTip ?? header.caption.stringValue
+            let item = menu.addItem(withTitle: title, action: #selector(selectTab(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = id
+            item.state = id == selection ? .on : .off
+            item.image = header.imageView?.image
+        }
+        return menu
+    }
+
+    @objc private func showTabList() {
+        tabMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: tabList.bounds.minY), in: tabList)
+    }
+
+    @objc private func selectTab(_ item: NSMenuItem) {
+        guard let id = item.representedObject as? UUID,
+              subviews.contains(where: { ($0 as? TabHeader)?.tabID == id }) else { return }
+        _ = owner?.focusPane(id)
+    }
+
     override func layout() {
         super.layout()
         needsDisplay = true
         guard bounds.width > 0 else { return }
-        let count = CGFloat(max(1, subviews.count))
-        // Leave three points for the separator. A tiny pane still fits one whole tab.
-        let stride = min(bounds.width, min(180, max(Self.minimumStride, bounds.width / count)))
-        extent = stride * CGFloat(subviews.count)
-        for (index, label) in subviews.enumerated() {
-            label.frame = NSRect(x: CGFloat(index) * stride, y: 1, width: max(0, stride - 3), height: 21)
+        let headers = subviews.compactMap { $0 as? TabHeader }
+        let selectedWasVisible = headers.indices.contains(selectedIndex) && bounds.contains(headers[selectedIndex].frame)
+        let minimum = CGFloat(headers.count) * (Self.minimumWidth + Self.gap)
+        let extra = headers.reduce(CGFloat.zero) { $0 + $1.preferredWidth - Self.minimumWidth }
+        // Only compress the part above the minimum. Once scrolling is
+        // inevitable keep titles readable instead of clipping every tab.
+        let scale = minimum <= bounds.width && extra > 0 ? min(1, (bounds.width - minimum) / extra) : 1
+        var x: CGFloat = 0
+        for header in headers {
+            let width = Self.minimumWidth + (header.preferredWidth - Self.minimumWidth) * scale
+            let end = x + min(bounds.width, width + Self.gap)
+            header.frame = NSRect(x: x.rounded(), y: 1, width: max(0, end.rounded() - x.rounded() - Self.gap), height: 21)
+            x = end
         }
+        extent = x.rounded()
         var offset = bounds.minX
-        if revealPending || viewportWidth != bounds.width {
-            let start = CGFloat(selectedIndex) * stride
-            offset = min(start, max(offset, start + stride - bounds.width))
+        if (revealPending || viewportWidth != bounds.width || selectedWasVisible), headers.indices.contains(selectedIndex) {
+            let tab = headers[selectedIndex].frame
+            offset = min(tab.minX, max(offset, tab.maxX - bounds.width))
             viewportWidth = bounds.width
             revealPending = false
         }
-        scroll(to:offset)
+        scroll(to: offset)
     }
 }
 
@@ -374,10 +521,10 @@ final class SplitTarget: NSView {
         hover.frame = NSRect(x: left, y: bounds.height - height, width: max(0, bounds.width - left), height: row)
         // Preserve one readable tab before allocating space for three actions.
         let available = bounds.width - left
-        setCompact(!actions.isEmpty && available < TabStrip.minimumStride + 14 + 28 * CGFloat(actions.count))
+        setCompact(!actions.isEmpty && available < TabStrip.minimumWidth + 24 + 14 + 28 * CGFloat(actions.count))
         let step = min(28, max(0, available / 3))
         let start = bounds.width - 4 - step * CGFloat(hover.controls.count)
-        strip.frame = NSRect(x: left + 6, y: y, width: max(0, start - left - 10), height: 24)
+        strip.place(in: NSRect(x: left + 6, y: y, width: max(0, start - left - 10), height: 24))
         for (index, button) in hover.controls.enumerated() {
             button.frame = NSRect(x: start + CGFloat(index) * step, y: y, width: step, height: 24)
         }
@@ -388,7 +535,7 @@ final class SplitTarget: NSView {
     // All content shares one frame, regardless of which viewer owns the tab.
     private func layoutContent(header: CGFloat) {
         let area = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - header))
-        for view in subviews where view !== strip && view !== hover && view !== preview && view !== overflow && !actions.contains(where: { $0 === view }) {
+        for view in subviews where view !== strip && view !== strip?.tabList && view !== hover && view !== preview && view !== overflow && !actions.contains(where: { $0 === view }) {
             if view.frame != area { view.frame = area }
         }
     }
@@ -418,17 +565,18 @@ final class SplitTarget: NSView {
     func showHeader(_ visible: Bool) {
         guard let strip, strip.isHidden == visible else { return }
         strip.isHidden = !visible
+        if !visible { strip.tabList.isHidden = true }
         hover.isHidden = !visible
         if !visible { hover.controls.forEach { $0.isHidden = true } }
         needsLayout = true
         layoutContent(header: visible ? headerGeometry.height : 0)
     }
 
-    private func placement(_ info: NSDraggingInfo) -> (axis: SplitAxis, before: Bool, rect: NSRect) {
-        let point = convert(info.draggingLocation, from: nil)
+    func placement(at point: NSPoint) -> (axis: SplitAxis, before: Bool, rect: NSRect) {
+        let height = bounds.height - (strip?.isHidden == false ? headerGeometry.height : 0)
         let x = point.x / max(1, bounds.width)
-        let y = point.y / max(1, bounds.height)
-        if (strip?.isHidden == false && point.y > bounds.height - headerGeometry.height) || (abs(x - 0.5) < 0.2 && abs(y - 0.5) < 0.2) {
+        let y = point.y / max(1, height)
+        if y >= 1 || (abs(x - 0.5) < 0.25 && abs(y - 0.5) < 0.25) {
             return (.sideBySide, false, bounds)
         }
         if abs(x - 0.5) >= abs(y - 0.5) {
@@ -442,7 +590,9 @@ final class SplitTarget: NSView {
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard let target, owner?.dragSource(sender, onto: target) != nil else {
+        let drop = placement(at: convert(sender.draggingLocation, from: nil))
+        guard let owner, let target, let source = owner.dragSource(sender),
+              owner.paneDropAnchor(for: source, onto: target, split: drop.rect == bounds ? nil : drop.axis) != nil else {
             preview.removeFromSuperview()
             return []
         }
@@ -454,7 +604,7 @@ final class SplitTarget: NSView {
             preview.layer?.cornerRadius = 6
             addSubview(preview)
         }
-        preview.frame = placement(sender).rect.insetBy(dx: 3, dy: 3)
+        preview.frame = drop.rect.insetBy(dx: 3, dy: 3)
         return .move
     }
 
@@ -463,8 +613,9 @@ final class SplitTarget: NSView {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         preview.removeFromSuperview()
-        guard let owner, let target, let source = owner.dragSource(sender, onto: target) else { return false }
-        let drop = placement(sender)
-        return owner.move(source, beside: target, axis: drop.axis, before: drop.before, merge: drop.rect == bounds)
+        let drop = placement(at: convert(sender.draggingLocation, from: nil))
+        guard let owner, let target, let source = owner.dragSource(sender),
+              let anchor = owner.paneDropAnchor(for: source, onto: target, split: drop.rect == bounds ? nil : drop.axis) else { return false }
+        return owner.move(source, beside: anchor, axis: drop.axis, before: drop.before, merge: drop.rect == bounds, dragging: true)
     }
 }

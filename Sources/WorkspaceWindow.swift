@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor
-final class WorkspaceWindow: NSObject, NSWindowDelegate {
+final class WorkspaceWindow: NSObject, NSWindowDelegate, FileOperationHost {
     let window: NSWindow
     private(set) var state: WindowState
     private let engine: TerminalEngine
@@ -12,6 +12,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     var statusChanged: ((UUID) -> Void)?
     var didEnter: ((UUID) -> Void)?
     weak var fileBrowser: FileToolsController?
+    var activityCenter: ActivityCenter?
     var showActivity: (() -> Void)?
     var showSettings: (() -> Void)?
     var showHistory: (() -> Void)?
@@ -79,6 +80,8 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     private var editedTabs = Set<UUID>()
 
     private func readerResponder(_ id: UUID) -> NSView? {
+        if let activity = readers[id] as? ActivityView { return activity.search }
+        if let files = readers[id] as? FilesTabView { return files.controller.responder }
         if let preview = readers[id] as? FilePreview { return preview }
         if let deferred = readers[id] as? DeferredFile { return deferred }
         return (readers[id] as? DocumentPane)?.responder
@@ -106,6 +109,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     var general = GeneralPreferences() {
         didSet {
             if oldValue.contentStyle != general.contentStyle {
+                for case let files as FilesTabView in readers.values { files.controller.contentStyle = general.contentStyle }
                 for case let reader as DocumentPane in readers.values { reader.contentStyle = general.contentStyle }
             }
             if oldValue.fontSize != general.fontSize { terminals.values.forEach(applyFont) }
@@ -136,7 +140,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     }
 
     func tabCaption(_ tab: ContentTab) -> (title: String, original: String?) {
-        guard tab.file == nil, tab.title == nil, general.titleMode != .fixed else { return (tab.label, nil) }
+        guard tab.isTerminal, tab.title == nil, general.titleMode != .fixed else { return (tab.label, nil) }
         let terminal = terminals[tab.id]
         if general.titleMode == .automatic, let terminal, let title = terminal.compactProgramTitle {
             return (title, title == terminal.programTitle ? nil : terminal.programTitle)
@@ -243,6 +247,11 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         (window as? NavigationWindow)?.modifiers = { [weak self] in self?.modifiersChanged($0) }
         (window as? NavigationWindow)?.shortcut = { [weak self] in self?.globalShortcut($0) ?? false }
         (window as? NavigationWindow)?.navigate = { [weak self] in self?.navigate($0) ?? false }
+        (window as? NavigationWindow)?.toolClicked = { [weak self] view, event in
+            guard let self, let id = presentedTabs.first(where: { self.readers[$0] === view }) else { return false }
+            if focusedPaneID != id { _ = focusPane(id) }
+            return (view as? ActivityView)?.handleEvent(event) == true
+        }
         if let frame = state.windowFrame, frame.width >= 560, frame.height >= 360,
            let screen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(frame) }) {
             window.setFrame(window.constrainFrameRect(frame, to: screen), display: false)
@@ -353,9 +362,12 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     }
     var needsCloseConfirmation: Bool { terminals.values.contains(where: \.needsConfirmation) }
 
+    func directory(for tab: ContentTab) -> URL {
+        terminals[tab.id]?.workingDirectory ?? (readers[tab.id] as? FilesTabView)?.controller.directory ?? tab.directory
+    }
+
     var currentDirectory: URL {
-        activeTerminal?.workingDirectory ?? activeDesk.layout.contents.first { $0.id == focusedPaneID }?.directory
-            ?? state.workspaces[workspaceIndex].directory
+        activeDesk.layout.tab(focusedPaneID).map(directory(for:)) ?? state.workspaces[workspaceIndex].directory
     }
 
     func rootInputs(_ workspace: WorkspaceState) -> (terminals:[String], files:[String]) {
@@ -363,7 +375,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         for desk in workspace.desks {
             for tab in desk.layout.contents {
                 if let file = tab.file { files.insert(file.deletingLastPathComponent().path) }
-                else { directories.insert((terminals[tab.id]?.workingDirectory ?? tab.directory).path) }
+                else if tab.isTerminal { directories.insert((terminals[tab.id]?.workingDirectory ?? tab.directory).path) }
             }
         }
         return (directories.sorted(),files.sorted())
@@ -546,6 +558,24 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
 
     @discardableResult
     func newTab(file: URL? = nil, line: Int? = nil, backgroundSource: UUID? = nil) -> UUID? {
+        insertTab(ContentTab(directory: file?.deletingLastPathComponent() ?? launchDirectory,
+                             file: file, line: line), backgroundSource: backgroundSource)
+    }
+
+    func openTool(_ tool: ToolKind, directory: URL? = nil, picker: FileSearchModel? = nil,
+                  reveal: URL? = nil, activity: ActivityView? = nil) -> Bool {
+        guard !closed, window.attachedSheet == nil,
+              let id = insertTab(ContentTab(directory: directory ?? currentDirectory, tool: tool),
+                                 picker: picker, reveal: reveal) else { return false }
+        if let activity { (readers[id] as? ActivityView)?.copyState(from: activity) }
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(readerResponder(id))
+        return true
+    }
+
+    private func insertTab(_ pane: ContentTab, backgroundSource: UUID? = nil,
+                           picker: FileSearchModel? = nil, reveal: URL? = nil) -> UUID? {
+        let file = pane.file, line = pane.line
         let target = backgroundSource ?? focusedPaneID
         guard !shutdownPending, let location = paneLocation(target) else { return nil }
         let w = location.workspace, d = location.tab
@@ -574,7 +604,6 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
                 return existing.id
             }
         }
-        let pane = ContentTab(directory: file?.deletingLastPathComponent() ?? launchDirectory, file: file, line: line)
         guard let source = current.layout.containing(target), let canvas = canvases[current.id] else { return nil }
         let destination = file == nil ? source : filePane(from: source, in: current.layout, canvas: canvas)
         let replacement: SplitLayout
@@ -586,7 +615,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
             replacement = .pair(UUID(), .sideBySide, 0.5, .terminal(source), .terminal(PaneState(pane)))
         }
         guard let layout = current.layout.replacing(destination?.selected ?? target, with: replacement),
-              createContent(pane, in: canvas, split: false, desk: current.id, layout: layout) else { return nil }
+              createContent(pane, in: canvas, split: false, desk: current.id, layout: layout, picker: picker, reveal: reveal) else { return nil }
         if let resolved { resolvedFiles[pane.id] = resolved }
         state.workspaces[w].desks[d].layout = layout
         state.workspaces[w].desks[d].focus = pane.id
@@ -714,6 +743,20 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         navigation.updateHints()
     }
 
+    var openFileURLs: [URL] {
+        [fileBrowser?.openDocumentURL].compactMap { $0 } + (state.workspaces + Array(archived.values)).flatMap { workspace in
+            workspace.desks.flatMap { $0.layout.contents.compactMap(\.file) }
+        }
+    }
+
+    func filesChanged(_ change: FileListChange, excluding source: FileToolsController) {
+        trail.filesChanged(change)
+        if fileBrowser !== source { fileBrowser?.filesChanged(change) }
+        for case let files as FilesTabView in readers.values where files.controller !== source {
+            files.controller.filesChanged(change)
+        }
+    }
+
     private var trail = NavigationTrail()
 
     private func point(_ id: UUID) -> NavigationPoint {
@@ -828,7 +871,13 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         if event.type == .flagsChanged {
             return acceptsWindowShortcut && NomooShortcuts.current["quickFile"] == "double-shift" && performCommand("quickFile")
         }
+        if let activity = readers[focusedPaneID] as? ActivityView, activity.handleShortcut(event) { return true }
         let action = NomooShortcuts.action(event)
+        if let files = readers[focusedPaneID] as? FilesTabView, let action,
+           window.attachedSheet == nil, NSApp.modalWindow == nil,
+           (window.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
+           NomooShortcuts.filePanelIDs.contains(action) || NomooShortcuts.documentIDs.contains(action) || action == "quickFileKey",
+           event.isARepeat || files.controller.handleShortcut(action) { return true }
         if handleTerminalFind(event, action: action) { return true }
         guard acceptsWindowShortcut, let id = action else { return false }
         if NomooShortcuts.numberedIDs.contains(id) { return navigateByNumber(id, event: event) }
@@ -845,6 +894,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     }
 
     private func navigate(_ event: NSEvent) -> Bool {
+        if let activity = readers[focusedPaneID] as? ActivityView, activity.handleEvent(event) { return true }
         let action = NomooShortcuts.action(event)
         if handleTerminalFind(event, action: action) { return true }
         guard acceptsWindowShortcut, let id = action else { return false }
@@ -862,7 +912,6 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     private func navigateByNumber(_ key: String, event: NSEvent) -> Bool {
         // Consume unused slots as well, so a number never leaks into the terminal.
         guard !event.isARepeat, let row = navigation.rows.first(where: { $0.switchKey == key }) else { return true }
-        navigation.cancelFold()
         selectSidebarRow(row, selectingBranch: false)
         return true
     }
@@ -1107,7 +1156,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         guard !closed, !shutdownPending else { return .failure(.unavailable) }
         guard let location = paneLocation(id) else { return .failure(.missingTarget) }
         let entry = state.workspaces[location.workspace].desks[location.tab]
-        let inherited = general.inheritDirectory ? (terminals[id]?.workingDirectory ?? location.pane.directory)
+        let inherited = general.inheritDirectory ? self.directory(for: location.pane)
             : workspaceRootOrHome(location.workspace)
         let pane = ContentTab(directory:directory ?? inherited,title:title)
         guard let group = entry.layout.containing(id) else { return .failure(.missingTarget) }
@@ -1193,7 +1242,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         let parent = state.workspaces[initial.workspace]
         let last = parent.desks.count == 1 && parent.desks[0].layout.contents.count == 1
         let consequence = last ? localized(" This also removes the empty desk and workspace without archiving them.") : ""
-        if confirm, general.confirmTerminal, target.file == nil,
+        if confirm, general.confirmTerminal, target.isTerminal,
            !closure.confirmRemoval(localized("Close"), name: target.label, detail: localized("The terminal session and its running tasks will end.") + consequence,
                            commandW: true) { return }
         guard !shutdownPending, let current = paneLocation(id) else { return }
@@ -1332,7 +1381,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
             return
         }
 
-        let histories = Set(removed.compactMap { $0.file == nil ? ($0.historyID ?? $0.id) : nil })
+        let histories = Set(removed.compactMap { $0.isTerminal ? ($0.historyID ?? $0.id) : nil })
         // Reserve the same successor for both the disk snapshot and live layout.
         let replacement = state.workspaces.count == 1 && state.workspaces[w].desks.count == 1 &&
             removed.count == entry.layout.contents.count
@@ -1399,7 +1448,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
 
     private func removeDesk(_ entry: DeskState, retireHistory: Bool = true) {
         for pane in entry.layout.contents {
-            if retireHistory && pane.file == nil { discardHistory?(pane.historyID ?? pane.id) }
+            if retireHistory && pane.isTerminal { discardHistory?(pane.historyID ?? pane.id) }
             removeTerminal(pane.id)
         }
         canvases.removeValue(forKey: entry.id)?.removeFromSuperview()
@@ -1408,6 +1457,8 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     private func removeTerminal(_ id: UUID) {
         resolvedFiles[id] = nil
         if editedTabs.remove(id) != nil { window.isDocumentEdited = !editedTabs.isEmpty }
+        (readers[id] as? ActivityView)?.setPresented(false)
+        (readers[id] as? FilesTabView)?.controller.disposeTab()
         (readers[id] as? DeferredFile)?.cancel()
         (readers[id] as? SystemFilePreview)?.setPresented(false)
         (readers[id] as? DocumentPane)?.closeDocument()
@@ -1451,7 +1502,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         for index in workspace.desks.indices {
             result.desks[index].layout = workspace.desks[index].layout.mappingTabs { tab in
                 var updated = tab
-                if let directory = terminals[tab.id]?.workingDirectory { updated.directory = directory }
+                updated.directory = directory(for: tab)
                 if let reader = readers[tab.id] as? DocumentPane { updated.position = reader.readingPosition }
                 if let file = readers[tab.id] as? DeferredFile { updated.position = file.position }
                 return updated
@@ -1487,12 +1538,17 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         return true
     }
 
-    private func buildCanvas(for entry: DeskState) -> Bool {
-        guard !shutdownPending else { return false }
+    private func makeCanvas() -> NSView {
         let canvas = NSView(frame: content.bounds)
         canvas.autoresizingMask = [.width, .height]
         canvas.isHidden = true
         content.addSubview(canvas, positioned: .below, relativeTo: nil)
+        return canvas
+    }
+
+    private func buildCanvas(for entry: DeskState) -> Bool {
+        guard !shutdownPending else { return false }
+        let canvas = makeCanvas()
         var created: [UUID] = []
         for pane in entry.layout.contents {
             guard createContent(pane, in: canvas, split: !created.isEmpty, desk: entry.id, layout: entry.layout) else {
@@ -1507,7 +1563,32 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         return true
     }
 
-    private func createContent(_ pane: ContentTab, in canvas: NSView, split: Bool, desk: UUID, layout: SplitLayout) -> Bool {
+    private func createContent(_ pane: ContentTab, in canvas: NSView, split: Bool, desk: UUID, layout: SplitLayout,
+                               picker: FileSearchModel? = nil, reveal: URL? = nil) -> Bool {
+        if pane.tool == .activity {
+            guard let activityCenter else { return false }
+            readers[pane.id] = ActivityView(center: activityCenter, frame: canvas.bounds)
+            return true
+        }
+        if pane.tool == .files {
+            let view = FilesTabView(frame: canvas.bounds)
+            readers[pane.id] = view
+            view.load = { [weak self, weak view] in
+                guard let self, let view else { return }
+                let controller = view.controller
+                controller.contentStyle = general.contentStyle
+                controller.openReference = { [weak self] url, line, shift in
+                    guard let self else { return }
+                    openReference?(url, line, window, shift != (url.isFileURL && general.useExternal))
+                }
+                controller.embed(in: view, parent: window)
+                controller.showTree(root: pane.directory, in: window, picker: picker, reveal: reveal) { [weak self] url, line, external in
+                    guard let self, focusedPaneID == pane.id else { return }
+                    openReference?(url, line, window, external)
+                }
+            }
+            return true
+        }
         if let file = pane.file {
             let deferred = DeferredFile(file: file, frame: canvas.bounds)
             deferred.position = pane.position
@@ -1784,7 +1865,9 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         root.refreshLanguage()
         configureFooter()
         for reader in readers.values {
-            if let failure = reader as? FileLoadFailure { failure.refreshLanguage() }
+            if let activity = reader as? ActivityView { activity.refreshLanguage() }
+            else if let files = reader as? FilesTabView { files.controller.refreshLanguage() }
+            else if let failure = reader as? FileLoadFailure { failure.refreshLanguage() }
             else if let preview = reader as? FilePreview { preview.opener?.refreshLanguage() }
             else { (reader as? DocumentPane)?.refreshLanguage() }
         }
@@ -1910,12 +1993,16 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         for id in presentedTabs.subtracting(visible) {
             (readers[id] as? DeferredFile)?.cancel()
             (readers[id] as? DocumentPane)?.setPresented(false)
+            (readers[id] as? ActivityView)?.setPresented(false)
+            (readers[id] as? FilesTabView)?.setPresented(false)
             (readers[id] as? SystemFilePreview)?.setPresented(false)
             terminals[id]?.setPresented(false, focused: false)
         }
         for id in visible.subtracting(presentedTabs) {
             showFileIfNeeded(id)
             (readers[id] as? DocumentPane)?.setPresented(true)
+            (readers[id] as? ActivityView)?.setPresented(true)
+            (readers[id] as? FilesTabView)?.setPresented(true)
             (readers[id] as? SystemFilePreview)?.setPresented(true)
         }
         presentedTabs = visible
@@ -1999,9 +2086,9 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     }
 
     func toggleBranch(_ id: UUID) {
-        navigation.cancelFold()
         if !collapsed.insert(id).inserted { collapsed.remove(id) }
-        renderNavigation()
+        renderNavigation(revealSelection: false)
+        didChange?()
     }
 
     enum DeskToggle { case disclosure, regularTabs }
@@ -2009,7 +2096,6 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     func toggleDesk(_ id: UUID, _ control: DeskToggle) {
         guard let w = state.workspaces.firstIndex(where: { $0.desks.contains { $0.id == id } }),
               let d = state.workspaces[w].desks.firstIndex(where: { $0.id == id }) else { return }
-        navigation.cancelFold()
         let desk = state.workspaces[w].desks[d]
         let display = sidebarForDesk(desk)
         let expanded: Bool? = display.autoCollapseApplies ? false : nil
@@ -2027,7 +2113,6 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     }
 
     func addChild(to id: UUID) {
-        navigation.cancelFold()
         if deferForFilePanel({ $0.addChild(to: id) }) { return }
         if let index = state.workspaces.firstIndex(where: { $0.id == id }) {
             selectWorkspace(at:index)
@@ -2041,7 +2126,6 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     }
 
     func showStatus(_ id: UUID, from button: NSButton) {
-        navigation.cancelFold()
         itemMenu(id, quick:true)?.popUp(positioning:nil, at:NSPoint(x:0,y:button.bounds.minY), in:button)
     }
 
@@ -2069,7 +2153,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
     private func sourceDirectory(_ workspace:WorkspaceState) -> URL? {
         guard let desk = workspace.desks.first(where: { $0.id == workspace.selectedDesk }),
               let tab = desk.layout.contents.first(where: { $0.id == desk.focus }) else { return nil }
-        return terminals[tab.id]?.workingDirectory ?? tab.file?.deletingLastPathComponent() ?? tab.directory
+        return tab.file?.deletingLastPathComponent() ?? directory(for: tab)
     }
 
     private func setRoot(_ url:URL?, for id:UUID) {
@@ -2246,11 +2330,54 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    func reorderDesk(in w: Int, from: Int, to index: Int) {
-        let entry = state.workspaces[w].desks.remove(at: from)
-        state.workspaces[w].desks.insert(entry, at: index)
+    func reorderWorkspace(from: Int, to index: Int) {
+        let entry = state.workspaces.remove(at: from)
+        state.workspaces.insert(entry, at: index)
         updateNavigation()
         didChange?()
+    }
+
+    func moveDesk(_ id: UUID, to destination: UUID, at index: Int) -> Bool {
+        guard acceptsTabDrag,
+              let workspace = state.workspaces.first(where: { $0.id == destination }),
+              (0...workspace.desks.count).contains(index) else { return false }
+        let before = index < workspace.desks.count ? workspace.desks[index].id : nil
+        let local = workspace.desks.contains { $0.id == id }
+        if !local, destination != state.selectedWorkspace, allowClose?() == false { return false }
+        // Resolve indices after any file-panel confirmation.
+        guard acceptsTabDrag, let to = state.workspaces.firstIndex(where: { $0.id == destination }),
+              let from = state.workspaces.firstIndex(where: { $0.desks.contains { $0.id == id } }),
+              let source = state.workspaces[from].desks.firstIndex(where: { $0.id == id }) else { return false }
+        if from == to {
+            guard source != index, state.workspaces[to].desks.indices.contains(index) else { return false }
+            let entry = state.workspaces[from].desks.remove(at: source)
+            state.workspaces[to].desks.insert(entry, at: index)
+            updateNavigation()
+        } else {
+            let entry = state.workspaces[from].desks[source]
+            let desks = state.workspaces[to].desks
+            let target = before.flatMap { next in desks.firstIndex { $0.id == next } } ?? desks.count
+            guard prepareTab(entry.focus) else { return false }
+            state.workspaces[to].desks.insert(entry, at: target)
+            state.workspaces[to].selectedDesk = id
+            state.selectedWorkspace = destination
+            collapsed.remove(destination)
+            for tab in entry.layout.contents { terminals[tab.id]?.workspaceRoot = state.workspaces[to].rootDirectory }
+            removeSourceDesk(workspace: from, index: source)
+            _ = showSelectedDesk()
+        }
+        didChange?()
+        return true
+    }
+
+    private func removeSourceDesk(workspace: Int, index: Int, successor: UUID? = nil) {
+        let removed = state.workspaces[workspace].desks.remove(at: index)
+        let remaining = state.workspaces[workspace].desks
+        if remaining.isEmpty {
+            collapsed.remove(state.removeWorkspace(at: workspace).id)
+        } else if state.workspaces[workspace].selectedDesk == removed.id {
+            state.workspaces[workspace].selectedDesk = successor ?? remaining[min(index, remaining.count - 1)].id
+        }
     }
 
     func selectSidebarRow(_ item: SidebarRow, selectingBranch: Bool = true) {
@@ -2274,24 +2401,110 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    func tabDrag(_ active: Bool) { codeHost.setDraggingTab(active) }
+    func tabDrag(_ active: Bool) {
+        root.draggingTab = active
+        if !active { navigation.list.showNewDeskDrop = false }
+        codeHost.setDraggingTab(active)
+    }
 
-    func dragSource(_ info: NSDraggingInfo, onto target: UUID) -> UUID? {
+    func dragSource(_ info: NSDraggingInfo) -> UUID? {
         guard (info.draggingSource as? NSTableView === navigation.list || (info.draggingSource as? TabHeader)?.owner === self),
               let raw = info.draggingPasteboard.string(forType: dragType), let id = UUID(uuidString: raw),
-              id != target, paneLocation(id)?.workspace == workspaceIndex,
-              paneLocation(target)?.workspace == workspaceIndex else { return nil }
+              hasTab(id) else { return nil }
         return id
     }
 
+    func dropAnchor(for source: UUID, onto target: UUID, merge: Bool) -> UUID? {
+        if source != target { return target }
+        guard !merge, let position = paneLocation(source) else { return nil }
+        let desk = state.workspaces[position.workspace].desks[position.tab]
+        // A pane is addressed by its selected tab. Splitting that tab out
+        // needs an anchor that survives its removal from the pane.
+        return desk.layout.containing(source)?.tabs.first(where: { $0.id != source })?.id
+    }
+
+    func paneDropAnchor(for source: UUID, onto target: UUID, split: SplitAxis?) -> UUID? {
+        guard acceptsTabDrag, let from = paneLocation(source),
+              let anchor = dropAnchor(for: source, onto: target, merge: split == nil) else { return nil }
+        let layout = activeDesk.layout
+        guard let split else {
+            return layout.containing(target)?.tabs.contains(where: { $0.id == source }) == false ? anchor : nil
+        }
+        // Removing the source can collapse a split and enlarge the target.
+        // Check the resulting tree, not the size of the current pane.
+        guard let base = layout.replacing(source, with: nil), let group = base.containing(anchor),
+              let result = base.replacing(anchor, with: .splitting(group, adding: from.pane, axis: split,
+                                                                  before: false, share: 0.5)),
+              result.fits(in: content.bounds.size) else { return nil }
+        return anchor
+    }
+
+    var acceptsTabDrag: Bool {
+        !shutdownPending && !closed && !closingWindow && !layoutCommitInProgress() &&
+            window.attachedSheet == nil && NSApp.modalWindow == nil &&
+            (window.firstResponder as? NSTextInputClient)?.hasMarkedText() != true
+    }
+
+    // A save prompt may run a nested event loop. Look up both positions
+    // again after it returns, before using indices or changing the layout.
+    private func beginDrop(onto target: UUID) -> Bool {
+        guard acceptsTabDrag, let location = paneLocation(target) else { return false }
+        return location.workspace == workspaceIndex || (allowClose?() != false && acceptsTabDrag)
+    }
+
+    func canDetachTab(_ source: UUID) -> Bool {
+        guard acceptsTabDrag, let from = paneLocation(source) else { return false }
+        return state.workspaces[from.workspace].desks[from.tab].layout.contents.count > 1
+    }
+
+    func detachTabToNewDesk(_ source: UUID) -> Bool {
+        guard beginDrop(onto: source), let from = paneLocation(source),
+              let remainder = state.workspaces[from.workspace].desks[from.tab].layout.replacing(source, with: nil),
+              prepareTab(source) else { return false }
+        let original = state.workspaces[from.workspace].desks[from.tab]
+        let destination = DeskState(pane: from.pane)
+        // The existing view will be reparented by refreshLayouts. Building
+        // this Desk normally would start another session for the same tab.
+        canvases[destination.id] = makeCanvas()
+        updateSourceDesk(workspace: from.workspace, index: from.tab, removing: source, remainder: remainder)
+        state.workspaces[from.workspace].desks.append(destination)
+        state.workspaces[from.workspace].selectedDesk = destination.id
+        state.selectedWorkspace = state.workspaces[from.workspace].id
+        collapsed.remove(state.selectedWorkspace)
+        refreshLayouts([original.id, destination.id], background: false)
+        return true
+    }
+
+    private func updateSourceDesk(workspace: Int, index: Int, removing source: UUID, remainder: SplitLayout) {
+        state.workspaces[workspace].desks[index].layout = remainder
+        if state.workspaces[workspace].desks[index].focus == source {
+            state.workspaces[workspace].desks[index].focus = remainder.panes[0].selected
+        }
+    }
+
     func move(_ source: UUID, beside target: UUID, axis: SplitAxis, before: Bool = false,
-              merge: Bool = false, ratio: Double = 0.5, background: Bool = false) -> Bool {
-        guard !shutdownPending, source != target, let from = paneLocation(source), let to = paneLocation(target),
-              from.workspace == to.workspace, background || from.workspace == workspaceIndex else { return false }
-        var workspace = state.workspaces[from.workspace]
-        let original = workspace.desks[from.tab]
-        let destination = workspace.desks[to.tab]
-        let local = from.tab == to.tab
+              merge: Bool = false, ratio: Double = 0.5, background: Bool = false, dragging: Bool = false,
+              insertion: Int? = nil) -> Bool {
+        guard !shutdownPending, !closed, source != target, !dragging || beginDrop(onto: target),
+              let from = paneLocation(source), let to = paneLocation(target) else { return false }
+        if !dragging {
+            guard from.workspace == to.workspace, background || from.workspace == workspaceIndex else { return false }
+        }
+        let original = state.workspaces[from.workspace].desks[from.tab]
+        let destination = state.workspaces[to.workspace].desks[to.tab]
+        let local = original.id == destination.id
+        // Reordering within a strip only changes the model and selection.
+        // Keep the pane, editor and terminal views attached while dragging.
+        if local, dragging, merge, var group = original.layout.containing(target),
+           let old = group.tabs.firstIndex(where: { $0.id == source }) {
+            guard let insertion, group.tabs.indices.contains(insertion), old != insertion,
+                  isLoaded(source) else { return false }
+            group.tabs.remove(at: old)
+            group.tabs.insert(from.pane, at: insertion)
+            guard let layout = original.layout.replacing(target, with: .terminal(group)) else { return false }
+            state.workspaces[from.workspace].desks[from.tab].layout = layout
+            return focusPane(source)
+        }
         // Moving the user's active tab offscreen cannot preserve the input target.
         guard !background || local || source != focusedPaneID else { return false }
         // Preserve both drafts on conflict, before loading either desk or moving views.
@@ -2303,7 +2516,9 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         guard let base = local ? remainder : destination.layout, var group = base.containing(target) else { return false }
         let replacement: SplitLayout
         if merge {
-            group.tabs.append(from.pane)
+            let index = insertion ?? group.tabs.count
+            guard (0...group.tabs.count).contains(index) else { return false }
+            group.tabs.insert(from.pane, at: index)
             if !background || destination.focus == source { group.selected = source }
             replacement = .terminal(group)
         } else {
@@ -2311,28 +2526,30 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
         }
         guard let layout = base.replacing(target,with:replacement),
               (merge && !background) || canUpdateLayout(destination.id,layout:layout) else { return false }
-        workspace.desks[to.tab].layout = layout
-        if !background {
-            workspace.desks[to.tab].focus = source
-            workspace.selectedDesk = destination.id
-        }
-        if !local {
-            if let remainder {
-                if background && !canUpdateLayout(original.id,layout:remainder) { return false }
-                workspace.desks[from.tab].layout = remainder
-                if original.focus == source { workspace.desks[from.tab].focus = remainder.panes[0].selected }
-            } else {
-                workspace.desks.remove(at:from.tab)
-                if workspace.selectedDesk == original.id { workspace.selectedDesk = destination.id }
-            }
-        }
+        if background, !local, let remainder, !canUpdateLayout(original.id, layout: remainder) { return false }
         // A move between two dormant desks is pure state. Otherwise both canvases must own live views.
         if !background || canvases[original.id] != nil || canvases[destination.id] != nil {
             for desk in [original,destination] where canvases[desk.id] == nil {
                 guard buildCanvas(for:desk) else { return false }
             }
         }
-        state.workspaces[from.workspace] = workspace
+        state.workspaces[to.workspace].desks[to.tab].layout = layout
+        if !background {
+            state.workspaces[to.workspace].desks[to.tab].focus = source
+            state.workspaces[to.workspace].selectedDesk = destination.id
+            state.selectedWorkspace = state.workspaces[to.workspace].id
+        }
+        if !local {
+            if from.workspace != to.workspace {
+                terminals[source]?.workspaceRoot = state.workspaces[to.workspace].rootDirectory
+            }
+            if let remainder {
+                updateSourceDesk(workspace: from.workspace, index: from.tab, removing: source, remainder: remainder)
+            } else {
+                removeSourceDesk(workspace: from.workspace, index: from.tab,
+                                 successor: from.workspace == to.workspace ? destination.id : nil)
+            }
+        }
         refreshLayouts([original.id,destination.id],background:background)
         return true
     }
@@ -2367,7 +2584,6 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
 
     func dispose() {
         closure.finish()
-        navigation.cancelFold()
         window.makeFirstResponder(nil)
         presentedTabs.removeAll()
         presentedDesk = nil

@@ -14,6 +14,7 @@ final class NavigationWindow: NSWindow {
     }
     var modifiers: ((NSEvent.ModifierFlags) -> Void)?
     var navigate: ((NSEvent) -> Bool)?
+    var toolClicked: ((NSView, NSEvent) -> Bool)?
 
     private weak var hovered: ReferenceHover?
 
@@ -28,6 +29,10 @@ final class NavigationWindow: NSWindow {
         if event.type == .leftMouseDown, attachedSheet == nil, NSApp.modalWindow == nil, let root = contentView {
             var hit = root.hitTest(root.convert(event.locationInWindow, from: nil))
             while let view = hit {
+                if view is ActivityView || view is FilesTabView {
+                    if toolClicked?(view, event) == true { return }
+                    break
+                }
                 if let preview = view as? FilePreview {
                     if (firstResponder as? NSView)?.isDescendant(of: preview) != true {
                         makeFirstResponder(preview)
@@ -120,14 +125,31 @@ private final class HoverFade {
 // never break up the background or round the corners of individual rows.
 final class SidebarTable: NSTableView {
     var willClick: ((Int, Int) -> Void)?
+    var doubleClickBlank: (() -> Void)?
     var actionsForRow: ((Int) -> NSMenu?)?
     override func menu(for event: NSEvent) -> NSMenu? {
         actionsForRow?(row(at:convert(event.locationInWindow,from:nil)))
     }
 
+    // AppKit can deliver the press straight to the control without selecting
+    // its row first. This also keeps native tracking and drag-out cancellation.
+    override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool {
+        if let button = responder as? NSButton, let event, event.type == .leftMouseDown {
+            let index = row(at: convert(event.locationInWindow, from: nil))
+            if index >= 0, let cell = view(atColumn: 0, row: index, makeIfNecessary: false) as? SidebarCell,
+               button === cell.disclosure || button === cell.regularTabsButton { return true }
+        }
+        return super.validateProposedFirstResponder(responder, for: event)
+    }
+
     override func mouseDown(with event: NSEvent) {
-        // NSTableView changes the selection before sending its action.
-        willClick?(row(at: convert(event.locationInWindow, from: nil)), event.clickCount)
+        let point = convert(event.locationInWindow, from: nil)
+        if isBelowRows(point) {
+            if event.clickCount == 2 { doubleClickBlank?() }
+            return
+        }
+        let index = row(at: point)
+        willClick?(index, event.clickCount)
         super.mouseDown(with: event)
     }
 
@@ -146,8 +168,31 @@ final class SidebarTable: NSTableView {
         needsDisplay = true
     }
 
+    var showNewDeskDrop = false {
+        didSet { if oldValue != showNewDeskDrop { needsDisplay = true } }
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        showNewDeskDrop = false
+        super.draggingExited(sender)
+    }
+
+    func isBelowRows(_ point: NSPoint) -> Bool {
+        numberOfRows > 0 && visibleRect.contains(point) && point.y >= rect(ofRow: numberOfRows - 1).maxY
+    }
+
     override func drawBackground(inClipRect clipRect: NSRect) {
         super.drawBackground(inClipRect: clipRect)
+        if showNewDeskDrop, numberOfRows > 0 {
+            let top = rect(ofRow: numberOfRows - 1).maxY + Self.deskGap
+            let box = NSRect(x: 10, y: top, width: bounds.width - 20, height: 30)
+            NSColor.controlAccentColor.withAlphaComponent(0.16).setFill()
+            NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
+            let label = "+  " + localized("New Desk")
+            label.draw(at: NSPoint(x: Self.deskInset, y: top + 7),
+                       withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium),
+                                        .foregroundColor: NSColor.labelColor])
+        }
         guard let group = deskRows, let last = group.last, last < numberOfRows else { return }
         let header = rect(ofRow: group.lowerBound)
         let cell = frameOfCell(atColumn: 0, row: group.lowerBound)
@@ -312,7 +357,9 @@ class SidebarCell: NSTableCellView {
     }
 
     static func symbol(for kind: String) -> String {
-        kind == "terminal" ? "terminal" : kind == "markdown" ? "doc.richtext" : "doc.text"
+        if kind == "files" { return "folder" }
+        if kind == "activity" { return "bell" }
+        return kind == "terminal" ? "terminal" : kind == "markdown" ? "doc.richtext" : "doc.text"
     }
 
     func styleTab(_ value: State, size: CGFloat = 12) {
@@ -476,7 +523,7 @@ final class HeaderHoverArea: NSView {
     }
 }
 
-final class SidebarDragArea: NSView {
+final class WindowDragArea: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -502,6 +549,7 @@ extension NSWindow {
 }
 
 final class WorkspaceContentView: NSView {
+    var draggingTab = false
     let settings = NSButton()
     let history = NSButton()
     let activity = NSButton(title:"", target:nil, action:nil)
@@ -550,7 +598,7 @@ final class WorkspaceContentView: NSView {
         label.setAccessibilityLabel(NomooProfile.current.name)
         return label
     }()
-    private let dragArea = SidebarDragArea(frame: .zero)
+    private let dragArea = WindowDragArea(frame: .zero)
     private let sidebarHover = HeaderHoverArea(frame: .zero)
     private let hover = HeaderHoverArea(frame: .zero)
     var buttons: [NSButton] = []
@@ -613,10 +661,10 @@ final class WorkspaceContentView: NSView {
 
     private let divider = SidebarDivider()
     private weak var sidebar: NSView?
-    private weak var tabs: NSView?
+    private weak var tabs: TabStrip?
     private weak var terminalArea: NSView?
 
-    func install(sidebar: NSView, tabs: NSView, terminalArea: NSView) {
+    func install(sidebar: NSView, tabs: TabStrip, terminalArea: NSView) {
         self.sidebar = sidebar
         self.tabs = tabs
         self.terminalArea = terminalArea
@@ -638,10 +686,11 @@ final class WorkspaceContentView: NSView {
         addSubview(history)
         addSubview(settings)
         addSubview(sidebar)
-        addSubview(tabs)
-        addSubview(terminalArea)
         if let developmentLabel { addSubview(developmentLabel) }
         addSubview(dragArea)
+        addSubview(tabs)
+        addSubview(tabs.tabList)
+        addSubview(terminalArea)
         installControls(buttons.prefix(2))
         installControls(buttons.dropFirst(2))
         sidebarHover.controls = [controlGroups[0]]
@@ -649,6 +698,16 @@ final class WorkspaceContentView: NSView {
         hover.controls = [controlGroups[1]]
         addSubview(hover)
         addSubview(divider)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        // Split panes extend into the title bar. Only their empty header space
+        // and gaps in a tab strip should pass through to the window drag area.
+        if !draggingTab, (hit is TabStrip || hit is SplitTarget), dragArea.frame.contains(convert(point, from: superview)) {
+            return dragArea
+        }
+        return hit
     }
 
     override func layout() {
@@ -666,10 +725,9 @@ final class WorkspaceContentView: NSView {
         let y = bounds.height - tabsHeight / 2
         layer?.cornerRadius = window?.styleMask.contains(.fullScreen) == true ? 0 : 16
         sidebarHover.isHidden = sidebar.isHidden
-        dragArea.isHidden = sidebar.isHidden
         if sidebar.isHidden { controlGroups[0].isHidden = true }
         sidebarHover.frame = NSRect(x: 0, y: bounds.height - tabsHeight, width: sidebarWidth, height: tabsHeight)
-        dragArea.frame = sidebarHover.frame
+        dragArea.frame = NSRect(x: 0, y: bounds.height - tabsHeight, width: bounds.width, height: tabsHeight)
         hover.isHidden = tabs.isHidden
         if tabs.isHidden { controlGroups[1].isHidden = true }
         hover.frame = NSRect(x: left, y: bounds.height - tabsHeight, width: max(0, bounds.width - left), height: tabsHeight)
@@ -682,8 +740,8 @@ final class WorkspaceContentView: NSView {
                 width: max(0, controlGroups[0].frame.minX - start), height: 14)
         }
         controlGroups[1].frame = NSRect(x: bounds.width - rightWidth - 8, y: y - 14, width: rightWidth, height: 28)
-        tabs.frame = NSRect(x: left + 6, y: y - 12,
-                            width: max(0, bounds.width - left - rightWidth - 20), height: 24)
+        tabs.place(in: NSRect(x: left + 6, y: y - 12,
+                            width: max(0, bounds.width - left - rightWidth - 20), height: 24))
         terminalArea.frame = NSRect(x: sidebarWidth, y: 0, width: bodyWidth,
                                     height: max(0, bounds.height - (tabs.isHidden ? 0 : tabsHeight)))
         backdrop.frame = bounds

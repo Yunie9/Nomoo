@@ -59,7 +59,6 @@ struct FileDocument: Sendable {
     let url: URL
     private(set) var text: String
     private(set) var isEditable: Bool
-    mutating func restrictToPreview() { isEditable = false }
     private let newline: Newline
     private let hasBOM: Bool
     private let directory: DirectoryIdentity

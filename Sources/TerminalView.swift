@@ -492,7 +492,7 @@ final class TerminalView: NSView, NSTextInputClient, ReferenceHover {
         }
     }
 
-    func insertDroppedPaths(_ text: String) {
+    func sendLocalText(_ text: String) {
         lastLocalInput = ProcessInfo.processInfo.systemUptime
         inputBegan?()
         send(text)
@@ -975,9 +975,15 @@ final class TerminalView: NSView, NSTextInputClient, ReferenceHover {
     }
 
     func pasteContents(from pasteboard: NSPasteboard) {
-        guard !isClosing else { return }
-        guard let text = pasteboard.string(forType: .string),
-              let surface, !text.utf8.contains(0) else { return }
+        guard !isClosing, let surface else { return }
+        let text: String
+        do {
+            guard let value = try TerminalPaste.shared.text(from: pasteboard), !value.utf8.contains(0) else { return }
+            text = value
+        } catch {
+            NSApp.presentError(error)
+            return
+        }
         // Configuration denies terminal-requested clipboard reads and writes.
         // Explicit multiline paste requires confirmation in the host.
         if text.contains(where: { $0.isNewline }) {
@@ -987,9 +993,8 @@ final class TerminalView: NSView, NSTextInputClient, ReferenceHover {
             alert.addCancelButton("Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
-        guard self.surface == surface else { return }
-        lastLocalInput = ProcessInfo.processInfo.systemUptime
-        send(text)
+        guard self.surface == surface, !isClosing else { return }
+        sendLocalText(text)
     }
 
     func action(_ value: String) {

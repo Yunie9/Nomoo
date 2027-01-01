@@ -47,7 +47,82 @@ private final class InputSmoke: NSObject, NSApplicationDelegate {
             latency.start(window: window, terminal: terminal)
             return
         }
-        wait("Shell startup", for: { terminal.foregroundPID != nil }) { self.checkClipboard(terminal) }
+        wait("Shell startup", for: { terminal.foregroundPID != nil }) { self.checkFilePaste(terminal) }
+    }
+
+    private func checkFilePaste(_ terminal: TerminalView) {
+        let paste = TerminalPaste.shared
+        let files = ["/tmp/中文 folder", "/tmp/Sam's $HOME & file.png"].map { URL(fileURLWithPath: $0) }
+        let items = files.map { url in
+            let item = NSPasteboardItem()
+            item.setString(url.absoluteString, forType: .fileURL)
+            item.setString("wrong display name", forType: .string)
+            return item
+        }
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects(items) else { finish("Finder clipboard fixture") }
+        terminal.send("printf '%s\\n' ")
+        terminal.pasteContents(from: pasteboard)
+        terminal.send(" 'NOMOO_PASTE_END'")
+        terminal.submit()
+        wait("quoted paths into Shell", for: { self.hasOutput("NOMOO_PASTE_END") }) {
+            guard files.allSatisfy({ self.hasOutput($0.path) }), paste.directory == nil else {
+                self.finish("file paths changed or submitted early")
+            }
+            self.results.append("finder_paste=exact-argv,manual-return")
+            do { try self.checkImagePaste(paste) }
+            catch { self.finish("clipboard images: \(error)") }
+            terminal.send("test -s ")
+            terminal.pasteContents(from: self.pasteboard)
+            terminal.send(" && print NOMOO_PNG_'OK'")
+            terminal.submit()
+            self.wait("temporary image path into Shell", for: { self.hasOutput("NOMOO_PNG_OK") }) {
+                self.results.append("image_path_reaches_shell=true")
+                self.checkClipboard(terminal)
+            }
+        }
+    }
+
+    private func checkImagePaste(_ paste: TerminalPaste) throws {
+        pasteboard.clearContents()
+        let invalid = NSPasteboardItem()
+        invalid.setString("file:///tmp/unsafe%0Aname", forType: .fileURL)
+        invalid.setString("must not paste", forType: .string)
+        guard pasteboard.writeObjects([invalid]) else { finish("invalid path fixture") }
+        do {
+            _ = try paste.text(from: pasteboard)
+            finish("unsafe file accepted")
+        } catch TerminalPaste.PasteError.paths {}
+        pasteboard.clearContents()
+        pasteboard.setData(Data([0, 1, 2]), forType: .png)
+        do {
+            _ = try paste.text(from: pasteboard)
+            finish("invalid image accepted")
+        } catch TerminalPaste.PasteError.image {}
+        guard paste.directory == nil else { finish("failed paste created temporary files") }
+        let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        let formats: [(NSPasteboard.PasteboardType, NSBitmapImageRep.FileType, String)] = [
+            (.png, .png, "png"), (.init("public.jpeg"), .jpeg, "jpg"), (.tiff, .tiff, "png")
+        ]
+        var paths = Set<String>()
+        for (type, format, suffix) in formats {
+            pasteboard.clearContents()
+            guard let bytes = image.representation(using: format, properties: [:]),
+                  pasteboard.setData(bytes, forType: type), let quoted = try paste.text(from: pasteboard),
+                  quoted.first == "'", quoted.last == "'" else { finish("clipboard image fixture") }
+            let path = String(quoted.dropFirst().dropLast())
+            guard paths.insert(path).inserted, path.hasSuffix("." + suffix),
+                  let saved = NSBitmapImageRep(data: try Data(contentsOf: URL(fileURLWithPath: path))),
+                  saved.pixelsWide == 2, saved.pixelsHigh == 2 else { finish("clipboard image output") }
+        }
+        guard let folder = paste.directory,
+              try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int == 0o700
+            else { finish("private paste folder") }
+        paste.clear()
+        guard !FileManager.default.fileExists(atPath: folder.path) else { finish("paste cleanup") }
+        results.append("image_paste=png,jpeg,tiff,private,cleanup,invalid-path-rejected")
     }
 
     private func checkClipboard(_ terminal: TerminalView) {
@@ -166,6 +241,7 @@ private final class InputSmoke: NSObject, NSApplicationDelegate {
         do { try (results.joined(separator: "\n") + "\n").write(to: report, atomically: true, encoding: .utf8) }
         catch { passed = false }
         terminal?.close()
+        TerminalPaste.shared.clear()
         pasteboard.releaseGlobally()
         exit(passed ? 0 : 1)
     }

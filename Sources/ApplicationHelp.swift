@@ -148,14 +148,14 @@ final class ApplicationHelp: AuxiliaryWindow {
             text.append(NSAttributedString(string: keys.joined(separator: "     ") + "\n\n",
                 attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]))
         }
-        section("Workspaces and Desks", "Use a Workspace for a task. Each Desk keeps its own tabs and split layout.", ["chooseWorkspace", "newDesk"])
-        section("Tabs and splits", "Drag a tab to a pane edge to split it, or to the middle to group tabs.", ["newTab", "splitRight", "splitDown"])
+        section("Workspaces and Desks", "Each Desk keeps its tabs and splits. Click a Workspace or Desk to select it. Double-click to also expand or collapse it. The arrow keeps your current selection.", ["chooseWorkspace", "newDesk"])
+        section("Tabs and splits", "Drag a tab to a pane edge to split, to the center to join, or to a Desk in the sidebar to move it. In Files or Activity, choose Open in Tab to keep the tool beside a terminal.", ["newTab", "splitRight", "splitDown"])
         section("Find in the terminal", "Search the active terminal’s output. Press Esc to return to the prompt.", ["find", "findNext", "findPrevious"])
         let fileHint = useExternal
-            ? "Command-click a path to open it in the external app. Add Shift to open it in Nomoo. In Files, select to preview and press Return to open."
-            : "Command-click a path to open it in Nomoo. Add Shift for the external app. In Files, select to preview and press Return to open."
+            ? "Command-click a path to open it in the external app. Add Shift to open it in Nomoo. In Files, select to see details and press Return to open."
+            : "Command-click a path to open it in Nomoo. Add Shift for the external app. In Files, select to see details and press Return to open."
         section("Open files and links", fileHint, ["quickFileKey", "showFiles"])
-        section("CLI and notifications", "Run nomoo help in a Nomoo terminal. Run nomoo help notify to see how to send a notification from a script. Open Activity to review them or jump to the next unread tab.", ["showActivity", "jumpToUnread"])
+        section("CLI and notifications", "Run nomoo . to open the current folder or nomoo README.md:12 to open a file at line 12. Run nomoo help notify for notification commands. Open Activity to review messages.", ["showActivity", "jumpToUnread"])
         section("Local privacy", "By default, programs under your macOS account can read and control terminals via the CLI. Nomoo saves recent output as plain text on archive or quit. In Settings → General → Privacy, turn off either feature or clear saved output. Shell command history is separate.", ["showSettings"])
         section("Close and restore", "Closing a terminal tab ends its session. Close the whole Workspace to archive it. Its terminals keep running while the original window stays open. After quitting Nomoo, restored tabs start fresh shells.", ["closeWorkspace", "showHistory"])
         guide.textStorage?.setAttributedString(text)

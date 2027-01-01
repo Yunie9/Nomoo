@@ -38,7 +38,7 @@ desk=$(nomoo layout apply desk.json --field id)
 nomoo focus "$desk"
 ```
 
-`layout export [--desk ID]` 默认把模板原文写到标准输出。使用 `--json` 时模板在响应的 `data` 中。模板含绝对路径，分享前检查个人目录和文件名。`layout check` 在当前实例中检查结构、目录和文件，返回分屏数和标签数。`layout apply FILE [--workspace ID]` 执行同样的检查并后台添加全新 Desk，首次使用时才创建终端与文件视图。原有布局不受影响。导入时可用 `-` 读取标准输入，指定 `--cwd` 覆盖相对路径的基准目录。默认基准是模板文件所在目录，读标准输入时为调用者目录。
+`layout export [--desk ID]` 默认把模板原文写到标准输出。使用 `--json` 时模板在响应的 `data` 中。模板含绝对路径，分享前检查个人目录和文件名。`layout check` 在当前实例中检查结构、目录和文件，返回分屏数和标签数。`layout apply FILE [--workspace ID]` 执行同样的检查并后台添加全新 Desk，首次使用时才创建终端、文件和工具视图。原有布局不受影响。导入时可用 `-` 读取标准输入，指定 `--cwd` 覆盖相对路径的基准目录。默认基准是模板文件所在目录，读标准输入时为调用者目录。
 
 ```json
 {
@@ -53,5 +53,7 @@ nomoo focus "$desk"
   ]
 }
 ```
+
+工具标签可使用 `{"type":"files","cwd":"."}` 或 `{"type":"activity"}`。两者都接受可选的 `title`、`cwd`，不会启动 Shell。导出文件工具标签时，`cwd` 记录当前浏览目录。模板不包含查询、筛选条件或通知。含工具标签的模板需要 Nomoo 0.1.1 或更高版本。
 
 `horizontal` 是左右分屏，`vertical` 是上下分屏，`ratio` 表示第一个子区域占比。`focus` 按从左到右、从上到下的顺序索引 Pane，`selected` 索引 Pane 中的 Tab。两者从零开始。导入创建全新 ID，忽略运行现场，不带入历史、状态、草稿或凭据。模板仅允许列出的字段，含命令、环境或其他未知字段时拒绝导入。最多 64 个标签和 12 层分屏，编码后的请求受 16 KiB 上限约束。

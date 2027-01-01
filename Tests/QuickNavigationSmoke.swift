@@ -117,7 +117,17 @@ struct QuickNavigationSmoke {
             panel.expandSearch()
             for _ in 0..<100 where results.count != 2 { try? await Task.sleep(nanoseconds:20_000_000) }
             precondition(results.count == 2 && panel.allProjects)
-            finishSearch(results.first { $0.path.hasSuffix("/sub/Sample.swift") })
+            let selected = results.first { $0.path.hasSuffix("/sub/Sample.swift") }
+            field.stringValue = root.deletingLastPathComponent().lastPathComponent + "/" + root.lastPathComponent
+            panel.refreshResults()
+            precondition(results.isEmpty, "an ancestor outside the projects matched all files")
+            field.stringValue = file.path
+            panel.refreshResults()
+            precondition(results.count == 1 && results.first?.path == file.path, "absolute path in project search")
+            field.stringValue = "sub2/Sample.swift"
+            panel.refreshResults()
+            precondition(results.count == 1 && results[0].path.hasSuffix("/sub2/Sample.swift"))
+            finishSearch(selected)
         }
         DispatchQueue.main.asyncAfter(deadline:.now()+6) { exit(1) }
         app.run()

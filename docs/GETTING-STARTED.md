@@ -4,13 +4,13 @@ English · [简体中文](zh-CN/GETTING-STARTED.md) · [Documentation](README.md
 
 [Build and launch](../README.md#build-and-run) · [User guide](USAGE.md)
 
-Open Nomoo Dev from the [local build](../README.md#build-and-run). It includes the `nomoo` command and starts your usual shell. You can follow this guide with only the [sample files](../demo/README.md) from the repository.
+Start [Nomoo](../README.md#install) or [Nomoo Dev](../README.md#build-and-run). Both include the `nomoo` command in their terminals. The examples below use the [sample files](../demo/README.md) in the Nomoo repository.
 
 ## Set up a task
 
 Press **⌃⌘O** and choose the Nomoo repository. This creates a **Workspace** with that folder as its root. Use **⇧⌘N** instead when a task spans several repositories and you want to leave the root unset.
 
-Each Workspace starts with one **Desk**. A Desk is one screen of work. Split it with **⌘D** for a pane on the right or **⇧⌘D** for one below. Each pane can hold several **Tabs**. A Tab contains a terminal session or a file. Drag a Tab to an edge to split, or into the center of another pane to join its tabs.
+Each Workspace starts with one **Desk**. A Desk is one screen of work. Split it with **⌘D** for a pane on the right or **⇧⌘D** for one below. Each pane can hold several **Tabs**. A Tab can hold a terminal, an open document, Files or Activity. Drag a Tab to an edge to split, or into the center of another pane to join its tabs.
 
 For example, keep your coding agent and its tests on one Desk. Create a second Desk with **⇧⌘T** to review changes. Each terminal keeps its own working directory. Desks have no directory setting.
 
@@ -33,6 +33,8 @@ From the repository root, run `python3 demo/report.py`. Its output includes abso
 - **⌘-click** `report.py:8` to inspect the calculation. Click the second reference with ⌘ held to jump to line 16 in the same Tab.
 - **⇧⌘-click** a path to open the file in an external application. In a file Tab, the app icon opens the file and the arrow lets you choose a different app for that extension.
 - If a path spans several lines, select just the reference and ⌘-click it. For a partial name, press **⌘P** to search or **⇧⌘E** to browse. The Files panel shows the current search location and lets you switch to the parent or Workspace folder.
+
+Try `nomoo demo/report.py:8` in a Nomoo terminal at the repository root. To keep a file list beside the code, press **⇧⌘E**, choose **Open in Tab** and drag the new tab to a pane edge. Click a file to see its details, then press Return to open it.
 
 Writable code and text files open in edit mode. Markdown and HTML open as previews. Use **⇧⌘M** for source, **⌃⌘E** to start or finish editing, and **⌘S** to save. HTML previews disable page scripts and external resources. If another program changes the file, you can save a separate copy.
 

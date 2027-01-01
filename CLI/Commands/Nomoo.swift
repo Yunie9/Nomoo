@@ -165,6 +165,14 @@ private func absolutePath(_ path: String) throws -> String {
     return path.hasPrefix("/") ? path : FileManager.default.currentDirectoryPath + "/" + path
 }
 
+extension CoreCLI {
+    static func openPath(_ operand: String) throws {
+        let path = try absolutePath((operand as NSString).expandingTildeInPath)
+        let target = try Target.parseCLI([]).optionalID()
+        _ = try CLIOptions.parseCLI([]).perform(.init(action: .openPath, target: target, path: path))
+    }
+}
+
 private struct SetItem: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "set", abstract: "Update a workspace, desk or tab by UUID.")
     @OptionGroup var connection: Connection

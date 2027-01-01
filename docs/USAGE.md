@@ -25,20 +25,42 @@ To try an example, open the Nomoo source directory and run `python3 demo/report.
 |---|---|---|
 | Workspace | Groups related work for a project or task, with an optional root folder | ⇧⌘N to create, ⌃⌘1–9 to switch |
 | Desk | Remembers the split layout and focus for one screen of work, independent of any folder | ⇧⌘T to create, ⌘[ / ⌘] to switch |
-| Tab | Holds one terminal or file | ⌘T for a new terminal, ⇧⌘[ / ⇧⌘] to cycle across panes |
+| Tab | Holds a terminal, a file, Files or Activity | ⌘T for a new terminal, ⇧⌘[ / ⇧⌘] to cycle across panes |
 | Pane | A display area shared by the tabs it contains | ⌃⌘ with an arrow key to move focus |
 
 Press **⌘N** for a new window or **⌘B** to show or hide the sidebar. Use **⇧⌘P** to search commands and **⌥⌘,** to customize shortcuts. Menus and button hints reflect your changes. Press **⌘,** to open Settings. Under **General → Language**, choose Simplified Chinese, English or System Default.
 
 A Workspace can include multiple folders. Right-click the Workspace to set, change or remove its [root folder](WORKSPACE-ROOT.md). The first terminal in a new Desk starts in the fixed Workspace root when available. Existing terminals keep their current directories.
 
-Drag a tab to the edge of a pane to split it, or drop it in the center or on the tab bar to group it with the tabs there. Drag a tab to another Desk in the same Workspace to move it with its terminal session intact. Each pane's tab bar scrolls horizontally and brings the selected tab into view automatically.
+### Move windows and tabs
+
+Drag empty space at the top to move the window. When you drag a tab, a line or highlighted region shows where it will land. Press Esc to cancel.
+
+| Drop target in the same window | Result |
+| --- | --- |
+| Insertion line on a tab bar | Reorder or insert into another pane. Hold near either end to scroll |
+| Pane edge or center of another pane | Split at the edge or join the existing pane in the center |
+| Sidebar tab | Join that tab’s pane |
+| Desk or Workspace title | Join the last focused pane of the Desk. A Workspace uses its last selected Desk |
+| Empty space below the sidebar list | Create a Desk at the end of the original Workspace. At least one tab must remain in the original Desk |
+
+Moving a tab preserves its terminal session. Moving out the last tab removes the empty Desk and any empty Workspace without archiving them.
+
+Tab widths follow their titles. When the tabs no longer fit, scroll horizontally or click the down arrow to list every tab in that pane. The checkmark identifies the selected tab. Selecting a tab brings it into view.
 
 In a narrow pane, hover over the tab bar and click **…** to split the pane or add a tab. Hover over a truncated title to read its full name.
 
+### Keep Files or Activity open as a tab
+
+**⇧⌘E** and **⇧⌘A** still open nonmodal windows. Click **Open in Tab** beside the Files search field or at the top left of Activity to bring the current query into your Desk. Drag the tool tab beside a terminal to split the pane. Opening a file or jumping to a notification leaves the tool tab available. Press **⌘W** to close the focused tab.
+
+Files uses the current browsing folder for directory inheritance and layout export. Restarting restores tool tabs and the Files browsing directory. Workspace snapshots omit searches, filters and notification records.
+
 ### Navigating the sidebar
 
-Click a Desk to restore its layout or a tab to jump to its pane. Click the selected Workspace again or use the arrow at the start of its row to expand or collapse it. Drag Desks to reorder them. Drag the sidebar's right edge to resize it or double-click the edge to restore automatic sizing.
+Click a Workspace or Desk to select it and restore its layout. Double-click to also expand or collapse its contents. Click a tab to jump to its pane. Use disclosure arrows or the regular-tab count to show or hide rows without switching away from your current task. Double-click the empty space below the list to create a Desk in the last Workspace.
+
+Drag Workspaces or Desks to reorder them. Drag a Desk to another Workspace title to append it, or to a Desk there to choose its position. Its split layout, focused tab and sessions move with it. Moving the last Desk removes the empty Workspace. Drop on the upper half of a heading to insert before the group, or on its lower half or a child row to insert after it. The insertion line shows where the group will land. Drag empty space at the top of the window to move it. Drag the sidebar's right edge to resize it or double-click the edge to restore automatic sizing.
 
 A Desk's **always-visible tabs** include the last focused tab, any tab with an explicit status (including Idle) and any tab with unread notifications. Each tab counts once. All others are **regular tabs**.
 
@@ -51,7 +73,7 @@ You can control automatic collapsing and inline display independently under **Se
 
 Hold **⌘** to see sidebar numbers. Each listed tab in an expanded Desk gets a number, and a collapsed Desk gets one number. Hidden items take no numbers. For example, if the first Desk lists two tabs and the second Desk is collapsed, **⌘3** takes you to the second Desk.
 
-Double-click a selected Workspace, Desk or tab to rename it. For Workspaces and Desks, use the context menu to restore [automatic titles](WORKSPACE-ROOT.md#automatic-titles). Terminal tabs use the title reported by the running program or the folder name if the program hasn't supplied one. Clear a custom title to resume automatic naming.
+Double-click a selected tab to rename it. Right-click a Workspace or Desk to rename it or restore [automatic titles](WORKSPACE-ROOT.md#automatic-titles). Terminal tabs use the title reported by the running program or the folder name if the program hasn't supplied one. Clear a custom title to resume automatic naming.
 
 ### Managing Workspaces with the mouse
 
@@ -71,15 +93,27 @@ To swap the two file gestures, open **Settings → General → Files** and enabl
 - If the file is already open in this Desk, Nomoo takes you to its tab. New files open in a pane on the right by default. Nomoo reuses an existing right pane when available.
 - Supported references include `Sources/TerminalView.swift:128:4`, `Sources/TerminalView.swift#L128-L135` and `Sources/TerminalView.swift(128,4)`. For a range, Nomoo jumps to the first line. Relative paths resolve from the current terminal or file directory.
 - For a path that wraps across lines, try clicking it first. If Nomoo picks up the wrong span, select the full reference and ⌘-click or right-click to open it. If Nomoo recognizes only a filename and extension, it starts a search with that filename.
-- Dragging an item from Finder into a terminal inserts a quoted path. Press Return to execute the command. To open a file or folder from Finder, use **Open With**. The **Services** menu also lets you choose **Open in Nomoo** or **Open in Nomoo Dev**.
+- To open a file or folder from Finder, use **Open With**. The **Services** menu also lets you choose **Open in Nomoo** or **Open in Nomoo Dev**.
 
-### Searching and previewing
+### Pasting files and screenshots into a terminal
 
-Press **⌘P** or tap Shift twice to search, **⇧⌘E** to browse folders or **⌘O** to open the system file picker. The Files panel follows the current tab. You can move up one folder or switch to the Workspace folder. Click an item or use the arrow keys to preview it on the right. Press Return or double-click to open it in the main window, or use **⌘↩** to open it externally. See [Files panel and search rules](KEYBINDINGS.md#files-panel).
+Copy files or folders in Finder and press **⌘V** in a terminal, or drag them into it. Nomoo inserts each original path as a separate quoted shell argument. Press Return to submit. Paths containing line breaks or control characters are rejected.
+
+File references take priority over text, followed by image data. Plain text stays unchanged and multiline text requires confirmation. For a screenshot or copied image, Nomoo inserts the path to a private temporary file. PNG and JPEG keep their format. TIFF becomes PNG. For images over 128 MiB or 32 megapixels, save the image and copy the file from Finder instead.
+
+Temporary images are removed when Nomoo quits normally. Save a separate copy if you need the image later.
+
+### Search and file details
+
+Press **⌘P** or tap Shift twice to search, **⇧⌘E** to browse folders or **⌘O** to open the system file picker. The Files panel follows the current tab. You can move up one folder or switch to the Workspace folder. Click an item or use the arrow keys to see its type, size, dates and path when available. Selection leaves file contents unopened. Below 600 pt, the list fills the panel. Press Return or double-click to open it in the main window, or use **⌘↩** to open it externally. See [Files panel and search rules](KEYBINDINGS.md#files-panel).
+
+Search for `.env` or `gitignore` to find dotfiles, or enter `.github/workflows` to find files in a hidden directory.
+
+Hold ⌘ or ⇧ to select multiple items. Right-click to copy names or paths, or move the selection to the Trash. Select one file or folder to rename it from the same menu.
 
 Use **⌘E** for recent files, **⇧⌘⌫** to return to your last edit and **⌥⌘← / ⌥⌘→** to navigate back or forward. In a terminal, press **⌘F** to search scrollback, **⌘G / ⇧⌘G** to move between matches and Esc to return to the terminal.
 
-Click the app icon in the preview toolbar to open the original file in that app. Click the adjacent ▾ to choose an app or select **Other…** to browse for one. After a successful open, Nomoo remembers the app by file extension or, for files without an extension, by filename. Choose **System Default** to follow macOS again. Your system file associations stay unchanged. If you have unsaved changes, you can save before opening or keep the draft and open the version on disk.
+Click the app icon in the file toolbar to open the original file in that app. Click the adjacent ▾ to choose an app or select **Other…** to browse for one. After a successful open, Nomoo remembers the app by file extension or, for files without an extension, by filename. Choose **System Default** to follow macOS again. Your system file associations stay unchanged. If you have unsaved changes, you can save before opening or keep the draft and open the version on disk.
 
 To always open a file type with a particular command, add an [external open command](CONFIGURATION.md#external-open-commands) under **Settings → General**. A matching command takes precedence over a remembered app.
 

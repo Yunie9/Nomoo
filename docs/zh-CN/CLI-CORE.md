@@ -38,7 +38,7 @@ nomoo here --field deskId
 | `desk` | `desk_` | `workspaceId`、`focusedTabId`、`children`（按布局顺序排列的 Tab ID）、`layoutRootId`（一个 Pane 或 Split）。 |
 | `split` | `split_` | `axis`、`ratio`、`children`。两个子节点分别指向 Pane 或 Split。 |
 | `pane` | `pane_` | `children` 是本面板的 Tab ID 列表。`selectedTabId` 指向该区域选中的 Tab。 |
-| `tab` | `tab_` | `workspaceId`、`deskId`、`paneId`、`kind`（`terminal` 或 `file`），以及适用时的 `sessionId`、`path`。 |
+| `tab` | `tab_` | `workspaceId`、`deskId`、`paneId`、`kind`（`terminal`、`file`、`files` 或 `activity`），以及适用时的 `sessionId`、`path`。 |
 | `session` | `ses_` | `tabId` 指向所属终端 Tab。同一标签重启终端后会获得新的会话 ID。 |
 
 按工作的逻辑归属展示列表时，从 Desk 的 `children` 读取 Tab。要重建屏幕排列，从 `layoutRootId` 开始遍历，遇到 Pane 再读取标签顺序。要复用布局，可直接用 [`layout export` 和 `layout apply`](CLI-LAYOUT.md)。
@@ -49,8 +49,8 @@ nomoo here --field deskId
 
 - `selected` 表示 Tab 在自身 Pane 中被选中。
 - `visible` 表示该 Tab 在窗口当前工作区和 Desk 的布局中显示。窗口是否被其他应用遮挡不影响这个值。
-- `focused` 表示 Tab 的终端或文件视图正在接收键盘输入。Desk 的 `focusedTabId` 还会在切走后保留。
-- `loaded` 表示终端或文件视图已创建。`unread` 表示存在未读提示。查看列表不会启动未加载的终端。
+- `focused` 表示 Tab 的终端、文件或工具视图正在接收键盘输入。Desk 的 `focusedTabId` 还会在切走后保留。
+- `loaded` 表示终端、文件或工具视图已创建。`unread` 表示存在未读提示。查看列表不会启动未加载的终端。
 
 `here` 的结果是调用 Tab 的对象，额外提供与 `id` 相同的 `tabId`。`here`、`tab get`、`session get` 等单项查询可返回终端报告的 `cwd`。批量查询不采集目录。可选字段可能缺省，例如文件标签没有 `sessionId`。
 

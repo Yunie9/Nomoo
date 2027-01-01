@@ -231,7 +231,7 @@ extension WorkspaceWindow {
         for workspace in workspaces {
             for desk in workspace.desks {
                 desk.layout.forEachPane { pane in
-                    for tab in pane.tabs where tab.file == nil {
+                    for tab in pane.tabs where tab.isTerminal {
                         if let terminal = terminal(for: tab.id) {
                             targets.append(HistoryTarget(terminal: terminal, id: tab.historyID ?? tab.id))
                         }

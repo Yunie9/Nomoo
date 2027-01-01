@@ -53,6 +53,8 @@ The sidebar keeps each Desk's last focused Tab, Tabs with status and Tabs with u
 
 Click **Activity** at the bottom of the sidebar or press **⇧⌘A** to review notifications and statuses across all windows. Activity opens to Notifications when there are unread messages and to Status otherwise.
 
+Choose **Open in Tab** to bring the current view, search and unread filter into the Desk. Drag the tab beside a terminal to keep the list visible when you jump to a source. Restarting restores the tab without the filter, searches or notifications.
+
 - **Notifications** groups messages by unread, read and unavailable source, most recently updated first within each group. Search by title, body, source or kind. Hover to mark a message as read or remove it. Marking all as read and clearing read messages apply only to the filtered results.
 - **Status** groups items by waiting, failed, warning, running, done, idle and custom status. Search by status, name, path or ID. Hover and click the pencil to edit or the minus sign to clear. Editing leaves you in the current window.
 
@@ -64,7 +66,7 @@ Click **Activity** at the bottom of the sidebar or press **⇧⌘A** to review n
 | ⌘R, ⇧⌘R | Mark the selected notification as read, mark the current list as read |
 | ⌘I | Edit the selected item's status |
 | ⌘⌫, ⇧⌘⌫ | Remove the selected notification or clear the selected status, clear read notifications in the current list |
-| Esc, ⌘W | Close the panel and return to the previous input location |
+| Esc, ⌘W | Dismiss the floating panel and restore focus. Use ⌘W to close an Activity tab |
 
 Text editing shortcuts take priority while you edit the search field. During input method composition, Esc cancels composition first. Clicking outside closes the panel immediately and focuses the clicked location. Change bindings under **Settings → Shortcuts** or inspect local bindings with `nomoo keybinding list --scope activity`.
 

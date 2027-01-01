@@ -251,6 +251,40 @@ def check(app, cli):
             assert run("notification","get",notice["id"])["title"] == "Privacy"
             for verb, args in [("read", []), ("type", ["test"]), ("spawn", ["--", "/usr/bin/true"])]:
                 assert run("terminal",verb,"--tab",target,*args,code=5)["code"] == "DENIED"
+            def shortcut(path, code=0, external=False):
+                context = {"NOMOO_SOCKET_PATH": str(socket)} if external else env
+                result = subprocess.run([cli, path], cwd=folder, env=context, text=True,
+                                        capture_output=True, timeout=12)
+                assert result.returncode == code and not result.stdout, (path, result)
+
+            env.update(NOMOO_TAB_ID=target, NOMOO_SESSION_ID=current["sessionId"],
+                       NOMOO_INSTANCE_ID=current["instanceId"])
+            project = folder / "中文 project"
+            project.mkdir()
+            sample = project / "notes.txt"
+            sample.write_text("first\nsecond\nthird\n")
+            shortcut(".")
+            opened = next(w for w in run("--api", "2", "workspace", "list") if w["selected"])
+            assert Path(opened["rootDirectory"]).samefile(folder)
+            shortcut(str(project))
+            shortcut(str(folder), external=True)
+            roots = run("--api", "2", "workspace", "list")
+            assert [w["id"] for w in roots if w["selected"]] == [opened["id"]]
+            assert sum(bool(w["rootDirectory"]) and Path(w["rootDirectory"]).samefile(folder) for w in roots) == 1
+            shortcut("中文 project/notes.txt:2")
+            shortcut(str(sample))
+            files = [t for t in run("tab", "list") if t.get("path") and Path(t["path"]).samefile(sample)]
+            assert len(files) == 1 and files[0]["visible"] and files[0]["deskId"] == current["deskId"]
+            literal = project / "notes.txt:2"
+            literal.write_text("literal")
+            shortcut(str(literal))
+            assert any(t["visible"] and t.get("path") and Path(t["path"]).samefile(literal) for t in run("tab", "list"))
+            (folder / "tree").write_text("reserved name")
+            assert run("tree")
+            shortcut("./tree", external=True)
+            shortcut("missing.txt", code=64)
+            shortcut("中文 project/notes.txt:0", code=64)
+            print("PASS foreground shortcuts, exact names, caller targeting and workspace reuse")
             stop()
             assert saved_output() == before, "Output saved after disabling snapshots"
             print("PASS CLI help, actions, batches, safe close, live/file-only/cold archive restore and privacy settings")

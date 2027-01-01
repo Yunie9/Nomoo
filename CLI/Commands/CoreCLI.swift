@@ -80,6 +80,11 @@ enum CoreCLI {
                 try help(path, json:json)
                 return
             }
+            // Only the interactive, single-operand form is a path. Keep
+            // command names and all explicit API calls on their usual routes.
+            if !explicit, args.count == 1, !first.hasPrefix("-"), helpTopics[first] == nil {
+                return try openPath(first)
+            }
             // ArgumentParser keeps the last scalar value. A duplicated target or
             // guard must never silently redirect input, focus or a destructive action.
             var seen = Set<String>()

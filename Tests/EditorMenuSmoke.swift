@@ -49,6 +49,19 @@ final class EditorMenuSmoke: NSObject {
         precondition(info.link(for: "manualUpdate")?.lastPathComponent == "releases")
         precondition(ApplicationInfo(["NomooProjectURL":"file:///tmp/project"]).project == nil)
         precondition(ApplicationInfo([:]).link(for: "feedback") == nil)
+        let guide = ApplicationHelp(page: .guide, info: info, useExternal: false) { _ in }
+        func guideText(_ view: NSView) -> NSTextView? {
+            if let text = view as? NSTextView { return text }
+            for child in view.subviews {
+                if let text = guideText(child) { return text }
+            }
+            return nil
+        }
+        let text = guideText(guide.contentView!)!
+        precondition(text.string.contains(localized("Open in Tab")) && text.string.contains("nomoo README.md:12"))
+        let before = text.string
+        guide.refresh(useExternal: true)
+        precondition(text.string != before && text.string.contains(localized("Open in Tab")))
         let keys: [(String,UInt16,NSEvent.ModifierFlags)] = [
             ("d",2,.command),("d",2,[.shift,.command]),("-",27,.command),("0",29,.command),("+",24,[.command,.shift])
         ]

@@ -8,7 +8,7 @@ English · [简体中文](zh-CN/WORKSPACE-ROOT.md) · [Documentation](README.md)
 
 | Directory | How Nomoo chooses it | Where Nomoo uses it |
 | --- | --- | --- |
-| Current directory | The working directory reported by a terminal or the folder containing an open file | Directory inheritance, relative paths and the starting point for file searches |
+| Current directory | The terminal’s working directory, an open document’s parent folder or the folder being browsed in Files | Directory inheritance, relative paths and the starting point for file searches |
 | Fixed Workspace root | A folder you select and save with the Workspace | First terminal on a new Desk, fallback for relative paths, search scope and automatic titles |
 | Automatic Workspace root | Inferred from Tabs across all Desks when no folder is fixed | Workspace context queries, search scope and automatic titles |
 
@@ -55,6 +55,8 @@ For example, two terminals are in `~/work/shop/api` and `~/work/shop/web`. If on
 
 ## Starting directories and file search
 
+A Files tab tracks its browsing folder for directory inheritance and layout export. Browsing another folder leaves the Workspace root unchanged. Files and Activity tabs are excluded from automatic root detection.
+
 Automatic roots are used for queries, searches and titles. **Only a fixed root can influence where a new terminal starts.** The table assumes that fixed roots are accessible.
 
 | Action | Directory choice |
@@ -68,7 +70,7 @@ Automatic roots are used for queries, searches and titles. **Only a fixed root c
 
 Toggle inheritance in **Settings → General** or edit `workspace.inheritDirectory` in [settings.jsonc](CONFIGURATION.md). An explicitly supplied invalid `--root` or `--cwd` returns an error.
 
-Press **⌘P** to search from the current Tab's project. Without a project marker, the Files panel starts in the current directory. Clicking a directory opens that directory directly. When you ⌘-click a relative path in a terminal, Nomoo checks the source terminal's context first, then the fixed root. If the reference falls back to search and an existing directory prefix is recognizable, search starts there.
+Press **⌘P** to search from the current Tab's project. Without a project marker, the Files panel starts in the current directory. In the file tree, click a folder for details, double-click to expand or collapse it, or press **⌘↓** to browse it as the search scope. When you ⌘-click a relative path in a terminal, Nomoo checks the source terminal's context first, then the fixed root. If the reference falls back to search and an existing directory prefix is recognizable, search starts there.
 
 The scope menu offers the parent, current directory, project, Workspace root and a folder of your choice. Each path appears once. When Nomoo detects multiple projects, you can choose **All Workspace Projects**. Changing the search scope leaves the Workspace root and terminal working directory untouched.
 

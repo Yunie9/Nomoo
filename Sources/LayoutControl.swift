@@ -74,13 +74,12 @@ extension NomooCore {
         guard other.workspaceId == item.workspaceId else {
             throw Failure("CONFLICT", "The destination must be in the same workspace.")
         }
-        guard var destination = (other.selectedTabId ?? other.focusedTabId).flatMap(CoreKind.tab.decode) else { throw missing }
+        guard let destination = (other.selectedTabId ?? other.focusedTabId).flatMap(CoreKind.tab.decode) else { throw missing }
         if request.kind == .tab {
-            // Splitting the selected tab out of its own pane needs a surviving anchor.
-            if request.action == "tab.split", destination == target,
-               let neighbour = pane.tabs.first(where:{ $0.id != target }) { destination = neighbour.id }
-            guard window.move(target,beside:destination,axis:axis,before:before,merge:request.action == "tab.move",
-                              ratio:ratio,background:true) else { throw blocked }
+            let merge = request.action == "tab.move"
+            guard let anchor = window.dropAnchor(for: target, onto: destination, merge: merge),
+                  window.move(target, beside: anchor, axis: axis, before: before, merge: merge,
+                              ratio: ratio, background: true) else { throw blocked }
             return try updated(.tab,target)
         }
         guard let otherPane = desk.layout.containing(destination), otherPane.id != pane.id else {
@@ -98,7 +97,7 @@ private enum LayoutTemplate {
     typealias Object = [String:Any]
 
     static func decode(_ text:String, directory:String) throws -> DeskState {
-        let invalid = AutomationError("Expected a version 1 layout with binary splits and nonempty terminal or file tabs.")
+        let invalid = AutomationError("Expected a version 1 layout with binary splits and nonempty tabs.")
         guard let root = try JSONSerialization.jsonObject(with:Data(text.utf8)) as? Object else { throw invalid }
         let base = URL(fileURLWithPath:directory,isDirectory:true)
         func number(_ value:Any?) throws -> Double {
@@ -134,11 +133,12 @@ private enum LayoutTemplate {
                 }
                 return ContentTab(directory:file.deletingLastPathComponent(),file:file,title:name)
             }
-            guard object["type"] as? String == "terminal",
+            let tool = (object["type"] as? String).flatMap(ToolKind.init(rawValue:))
+            guard tool != nil || object["type"] as? String == "terminal",
                   Set(object.keys).isSubset(of:["type","title","cwd"]) else { throw invalid }
             let cwd = try object["cwd"].map(path) ?? base
             guard WorkspaceState.usableDirectory(cwd) else { throw AutomationError("Inaccessible layout directory.") }
-            return ContentTab(directory:cwd,title:name)
+            return ContentTab(directory:cwd,tool:tool,title:name)
         }
         func layout(_ object:Object, depth:Int) throws -> SplitLayout {
             guard depth <= 12 else { throw AutomationError("Layout nested too deeply.") }
@@ -181,8 +181,8 @@ private enum LayoutTemplate {
                         values["type"] = "file"
                         values["path"] = file.path
                     } else {
-                        values["type"] = "terminal"
-                        values["cwd"] = (window.terminal(for:tab.id)?.workingDirectory ?? tab.directory).standardized.path
+                        values["type"] = tab.tool?.rawValue ?? "terminal"
+                        values["cwd"] = window.directory(for: tab).standardized.path
                     }
                     values["title"] = tab.title
                     return values

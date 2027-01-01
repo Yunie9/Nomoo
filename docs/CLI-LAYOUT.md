@@ -38,7 +38,7 @@ desk=$(nomoo layout apply desk.json --field id)
 nomoo focus "$desk"
 ```
 
-`layout export [--desk ID]` writes the raw template to standard output. With `--json` the template appears under `data`. Templates include absolute paths, so review personal directories and filenames before sharing. `layout check` validates the structure, directories and files in the current instance and returns pane and Tab counts. `layout apply FILE [--workspace ID]` runs the same checks and adds a new Desk in the background. Terminal and file views load on first use. Existing layouts stay intact. Use `-` for standard input or set `--cwd` to override the base for relative paths. By default, paths resolve from the template's directory or, for standard input, the caller's directory.
+`layout export [--desk ID]` writes the raw template to standard output. With `--json` the template appears under `data`. Templates include absolute paths, so review personal directories and filenames before sharing. `layout check` validates the structure, directories and files in the current instance and returns pane and Tab counts. `layout apply FILE [--workspace ID]` runs the same checks and adds a new Desk in the background. Terminal, file and tool views load on first use. Existing layouts stay intact. Use `-` for standard input or set `--cwd` to override the base for relative paths. By default, paths resolve from the template's directory or, for standard input, the caller's directory.
 
 ```json
 {
@@ -53,5 +53,7 @@ nomoo focus "$desk"
   ]
 }
 ```
+
+Use `{"type":"files","cwd":"."}` or `{"type":"activity"}` for tool tabs. Both accept optional `title` and `cwd` fields and start no shell. Exporting a Files tab records the current browsing directory in `cwd`. Queries, filters and notifications stay out of the template. Templates with tool tabs require Nomoo 0.1.1 or later.
 
 `horizontal` places panes side by side and `vertical` stacks them. `ratio` gives the first child's share. `focus` indexes panes from left to right and top to bottom. `selected` indexes Tabs inside a pane. Both start at zero. Imports assign fresh IDs and omit running state, history, status, drafts and credentials. Only the fields shown here are accepted. Templates containing commands, environment settings or other unknown fields are rejected. The limits are 64 Tabs, 12 levels of splits and a 16 KiB encoded request.

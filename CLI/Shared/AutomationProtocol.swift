@@ -15,6 +15,7 @@ public enum AutomationAction: String, Codable, Sendable {
     case itemSet = "item.set"
     case tabMove = "tab.move"
     case notify
+    case openPath = "path.open"
     case fileOpen = "file.open"
 }
 
@@ -113,6 +114,8 @@ public struct AutomationRequest: Codable, Sendable {
             guard target != nil, status != nil, let title, Self.isLabel(title, limit: 240) else {
                 throw AutomationError("A notification requires a target pane, status, and title of 1–240 characters.")
             }
+        case .openPath:
+            guard let path, Self.isAbsolutePath(path) else { throw AutomationError("An absolute path is required.") }
         case .fileOpen:
             guard target != nil, let path, Self.isAbsolutePath(path) else {
                 throw AutomationError("Opening a file requires a target pane and absolute path.")

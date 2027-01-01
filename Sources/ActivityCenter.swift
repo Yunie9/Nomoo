@@ -6,7 +6,11 @@ final class ActivityCenter {
     var windows: () -> [WorkspaceWindow] = { [] }
     var preferences: () -> NoticePreferences = { NoticePreferences() }
     var testMode = false
-    var changed: (() -> Void)?
+    // A floating panel and several visible panes can observe the same store.
+    let views = NSHashTable<ActivityView>.weakObjects()
+    private func refreshViews() {
+        for view in views.allObjects { view.refresh() }
+    }
     private var lastChange = 0
     private var statusOrder: [UUID: Int] = [:]
 
@@ -81,7 +85,7 @@ final class ActivityCenter {
     // Resize and title updates can arrive in bursts. Commands flush pending updates synchronously.
     private var refreshPending = false
     func scheduleRefresh() {
-        guard !refreshPending, !records.isEmpty || changed != nil else { return }
+        guard !refreshPending, !records.isEmpty || views.count > 0 else { return }
         refreshPending = true
         DispatchQueue.main.asyncAfter(deadline:.now() + 0.08) { [weak self] in
             if let self, self.refreshPending { self.refresh() }
@@ -90,7 +94,7 @@ final class ActivityCenter {
 
     func refresh() {
         refreshPending = false
-        if records.isEmpty && changed == nil { return }
+        if records.isEmpty && views.count == 0 { return }
         if !records.isEmpty { refreshSources() }
         publish()
     }
@@ -140,7 +144,7 @@ final class ActivityCenter {
         let pending = records.filter(\.unread)
         let ids = Set(pending.compactMap { CoreKind.tab.decode($0.tabId) })
         for window in windows() { window.syncActivity(ids, count: pending.count) }
-        changed?()
+        refreshViews()
     }
 
     func userEntered(_ id: UUID) {
@@ -345,7 +349,7 @@ final class ActivityCenter {
             } catch { state = "failed" }
             guard let self, let i = self.records.firstIndex(where: { $0.id == entry.id }) else { return }
             self.records[i].systemDelivery = state
-            self.changed?()
+            self.refreshViews()
         }
     }
 }
